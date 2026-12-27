@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>maybe you stay</title>
+  <meta name="description" content="Короткая ночная история.">
+  <meta name="theme-color" content="#04060b">
+  <meta name="color-scheme" content="dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="maybe you stay">
+  <meta property="og:description" content="Короткая ночная история.">
+  <meta property="og:url" content="https://ramka01.github.io/maybe-u-stay-/">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='%23d9dce0'/%3E%3C/svg%3E">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300&family=Inter:wght@300&display=swap">
+  <link rel="stylesheet" href="./styles.css">
+
+  <script defer src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js" integrity="sha384-3vCAhD+a3BOliP3QqjQINn6ZWiZxoqu0WFxX5ZQZgqekDZuSb1mJBrrLMmu94H8f" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/ScrollTrigger.min.js" integrity="sha384-H2WL1iy/jKQQ7MTHU2hskZKNHTYWWD/KgKE1vCNnaWY8An2ESTh23KN/fTp8XS3j" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/lenis@1.3.32/dist/lenis.min.js" integrity="sha384-RQrdVij4tV17GVCNldm7ZbzebBRU7iihAQXwoA4F85FcNnzI8ONL7CQz4U/GWj1D" crossorigin="anonymous"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+
+  <!-- Night air and the Moon. Fixed behind every chapter. -->
+  <div class="film" aria-hidden="true">
+    <div class="moon">
+      <canvas class="moon-air"></canvas>
+      <canvas class="moon-disc"></canvas>
+      <canvas class="moon-glow"></canvas>
+    </div>
+    <canvas class="haze"></canvas>
+    <canvas class="sky"></canvas>
+  </div>
+
+  <main id="story" tabindex="-1">
+
+    <!-- Chapter 0. The Moon: the way in. -->
+    <section class="opening" data-scene="moon">
+      <h1 class="title"><span class="lit">maybe you stay</span></h1>
+      <button class="enter" type="button"><span class="enter-word"><span class="lit">tap</span></span></button>
+    </section>
+
+    <!-- Quiet night air after the tap. Holds the place until chapter 1 has its video. -->
+    <section class="night" data-scene="night" hidden></section>
+
+    <!-- Chapters to come. Remove `hidden` and add a scene with the same name in app.js. -->
+    <section class="chapter" data-scene="room" hidden></section>
+    <section class="chapter" data-scene="remains" hidden></section>
+    <section class="chapter" data-scene="void" hidden></section>
+    <section class="chapter" data-scene="again" hidden></section>
+
+  </main>
+
+  <div class="print" aria-hidden="true"><div class="grain"></div></div>
+
+  <noscript><style>.title, .enter-word { opacity: 1 }</style></noscript>
+</body>
+</html>
