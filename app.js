@@ -1,3 +1,39 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   НАСТРОЙКИ НА СЛУХ И НА ГЛАЗ. Время, звук, видео, частицы.
+   Цвет, зерно, виньетка и финальный кадр: блок :root в начале styles.css.
+   ───────────────────────────────────────────────────────────────────────── */
+const CONFIG = {
+  // Переход из главы 0 в главу 1, миллисекунды
+  chargeClickDuration: 2400,  // клик сам проигрывает всё сжатие за это время
+  chargeHoldDuration: 2600,   // полное удержание от начала до линии
+  chargeReleasePoint: 0.92,   // отпустили раньше этой точки: плавный откат назад
+  silenceGapMs: 200,          // мёртвая тишина между линией и ударом
+  shatterDuration: 1800,      // разрыв линии и проявление главы 1
+
+  // Звук, 0..1
+  ambientVolume: 0.5,         // ночная улица
+  riserVolume: 0.6,           // нарастающий подъём, шум и треск плёнки
+  impactVolume: 0.9,          // низкий удар
+  musicVolume: 0.7,           // песня
+  masterLimiterThreshold: -3, // дБ: выше этого уровня лимитер прижимает громкость
+  musicDelay: 0.3,            // через сколько секунд после удара входит песня
+  musicFadeIn: 0.5,           // за сколько секунд она проявляется
+
+  // Видео главы 1
+  videoLoopMode: "crossfade-loop", // или "hold-last-frame": замереть на последнем кадре
+  videoSeam: 1.2,                  // секунды растворения на стыке повтора
+
+  // Частицы
+  particleCount: 620,         // разрыв линии
+  dustCount: 70,              // пылинки, которые остаются висеть в главах
+  bassBreath: 1,              // дыхание виньетки, зерна и пыли от баса: 0 выключено
+
+  // Плеер
+  controlsHideMs: 2500,       // через сколько прячется капсула
+  pauseWhenHidden: true,      // пауза, когда вкладку свернули
+};
+
+
 (() => {
   "use strict";
 
@@ -7,673 +43,533 @@
   const $ = (selector) => document.querySelector(selector);
 
   const { gsap, ScrollTrigger, Lenis } = window;
-  const hasMotion = Boolean(gsap && ScrollTrigger); // false when the CDN is unreachable
-  if (hasMotion) {
-    gsap.registerPlugin(ScrollTrigger);
-    ScrollTrigger.config({ ignoreMobileResize: true });
-  }
+  gsap.registerPlugin(ScrollTrigger);
+  ScrollTrigger.config({ ignoreMobileResize: true });
 
   const calmQuery = matchMedia("(prefers-reduced-motion: reduce)");
   const isCalm = () => calmQuery.matches;
+  const seconds = () => performance.now() / 1000;
 
   const el = {
     story: $("#story"),
-    sky: $(".sky"),
-    haze: $(".haze"),
-    moon: $(".moon"),
-    air: $(".moon-air"),
-    disc: $(".moon-disc"),
-    glow: $(".moon-glow"),
-    grain: $(".grain"),
-    title: $(".title"),
-    enter: $(".enter"),
-    word: $(".enter-word"),
+    tube: $(".tube"), edge: $(".tube-edge"), bleach: $(".tube-bleach"),
+    moon: $(".moon"), air: $(".moon-air"), disc: $(".moon-disc"), glow: $(".moon-glow"), sky: $(".sky"),
+    title: $(".title"), enter: $(".enter"), word: $(".enter-word"), pull: $(".pull"), pullFill: $(".pull-fill"),
     lit: document.querySelectorAll(".lit"),
+    chapters: document.querySelectorAll(".chapter"),
+    room: $(".room"), roomStage: $(".room .stage"),
+    finale: $(".finale"), finaleStage: $(".finale .stage"), earth: $(".earth"), again: $(".again"),
+    haze: $(".haze"), vignette: $(".vignette"), grain: $(".grain"), more: $(".more"),
+    lids: document.querySelectorAll(".lid"), lidTop: $(".lid-top"), lidBottom: $(".lid-bottom"),
+    player: $(".player"), song: $(".song"),
   };
 
   // Everything the timelines move and the render loop reads.
-  const state = {
-    exposure: 0, // 0 black frame, 1 the Moon at full light
-    lift: 0,     // the Moon drifting up by itself after the tap
-    leave: 0,    // 0..1, scrolling away from the Moon
+  const light = {
+    exposure: 0, // the Moon: 0 black frame, 1 full light
+    charge: 0,   // chapter 0 folding: 0 open night, 1 one thin line
+    flare: 0,    // what is left of the line's glow after the tear
+    develop: 0,  // the first picture coming up out of the black
+    room: 1,     // chapter 1, going dark as it is scrolled away
+    end: 0,      // the finale, coming up as it is reached
+    dust: 0,     // floating dust
   };
 
-  root.classList.add("is-locked");
-  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-  scrollTo(0, 0);
+  const moon = createMoon(el, { isCalm });
+  const dust = createDust($(".fx"), { isCalm, tearCount: CONFIG.particleCount, floatCount: CONFIG.dustCount });
+  const film = createFilm([...document.querySelectorAll(".take")], { loopMode: CONFIG.videoLoopMode, seam: CONFIG.videoSeam });
+  const sound = createSound(el.song, CONFIG);
 
 
-  /* ---------------------------------------------------------------- helpers */
+  /* --------------------------------------------------------- state machine */
 
-  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-  const mix = (a, b, t) => a + (b - a) * t;
-  const smooth = (a, b, v) => {
-    const t = clamp((v - a) / (b - a));
-    return t * t * (3 - 2 * t);
-  };
-  const between = (a, b) => a + Math.random() * (b - a);
-
-  // Seeded, so it is the same Moon on every visit.
-  const seeded = (seed) => () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  // The only ways forward. IDLE_LOCKED is reachable from anywhere: that is a restart.
+  const NEXT = {
+    IDLE_LOCKED: ["AMBIENT"],
+    AMBIENT: ["CHARGING"],
+    CHARGING: ["AMBIENT", "SILENCE_GAP"],
+    SILENCE_GAP: ["AMBIENT", "SHATTER_IMPACT"],
+    SHATTER_IMPACT: ["PLAYING_CH1"],
+    PLAYING_CH1: [],
   };
 
-  // Smooth 3D value noise, 0..1.
-  const noise = (() => {
-    const random = seeded(1147);
-    const values = Float32Array.from({ length: 256 }, random);
-    const perm = Uint8Array.from({ length: 256 }, (_, i) => i);
-    for (let i = 255; i > 0; i--) {
-      const j = Math.floor(random() * (i + 1));
-      [perm[i], perm[j]] = [perm[j], perm[i]];
-    }
+  let state = "";
+  let scope = null;
 
-    return (x, y, z) => {
-      const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-      const xf = x - xi, yf = y - yi, zf = z - zi;
-      const u = xf * xf * (3 - 2 * xf);
-      const v = yf * yf * (3 - 2 * yf);
-      const w = zf * zf * (3 - 2 * zf);
-      const a = perm[xi & 255] + yi, b = perm[(xi + 1) & 255] + yi;
-      const aa = perm[a & 255] + zi, ab = perm[(a + 1) & 255] + zi;
-      const ba = perm[b & 255] + zi, bb = perm[(b + 1) & 255] + zi;
-      const near = mix(
-        mix(values[perm[aa & 255]], values[perm[ba & 255]], u),
-        mix(values[perm[ab & 255]], values[perm[bb & 255]], u), v);
-      const far = mix(
-        mix(values[perm[(aa + 1) & 255]], values[perm[(ba + 1) & 255]], u),
-        mix(values[perm[(ab + 1) & 255]], values[perm[(bb + 1) & 255]], u), v);
-      return mix(near, far, w);
+  // Listeners, tweens and the frame function of one state. They never outlive it.
+  const openScope = () => {
+    const listeners = new AbortController();
+    const running = [];
+    return {
+      frame: null,
+      on: (target, type, fn) => target.addEventListener(type, fn, { signal: listeners.signal }),
+      keep: (animation) => { running.push(animation); },
+      close() {
+        listeners.abort();
+        running.forEach((animation) => animation.kill());
+      },
     };
-  })();
+  };
 
-  const cloudNoise = (x, y, z) =>
-    noise(x, y, z) * 0.55 + noise(x * 2.1, y * 2.1, z + 7) * 0.3 + noise(x * 4.3, y * 4.3, z + 19) * 0.15;
-
-  // Paint a canvas pixel by pixel. `shade(x, y, out)` fills out with r, g, b, a.
-  const paint = (canvas, width, height, shade) => {
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    const image = ctx.createImageData(width, height);
-    const out = [0, 0, 0, 0];
-    for (let y = 0, i = 0; y < height; y++) {
-      for (let x = 0; x < width; x++, i += 4) {
-        shade(x, y, out);
-        image.data[i] = out[0];
-        image.data[i + 1] = out[1];
-        image.data[i + 2] = out[2];
-        image.data[i + 3] = out[3];
-      }
-    }
-    ctx.putImageData(image, 0, 0);
-    return canvas;
+  const go = (next, detail) => {
+    if (state && next !== "IDLE_LOCKED" && !NEXT[state].includes(next)) return;
+    const from = state;
+    scope?.close();
+    scope = openScope();
+    state = next;
+    root.dataset.state = next;
+    states[next](scope, { from, ...detail });
   };
 
 
-  /* --------------------------------------------------------------- the Moon */
+  const states = {
 
-  const SILVER = [217, 220, 224];
-  const SHADOW = [42, 51, 66];
-  const AIR = [10, 16, 29];
-
-  // Light comes from the upper right, a little in front of the Moon: almost full.
-  const SUN = (() => {
-    const v = [0.47, 0.25, 0.85];
-    const n = Math.hypot(...v);
-    return v.map((c) => c / n);
-  })();
-
-  const SUN_FLAT = Math.hypot(SUN[0], SUN[1]);
-
-  const TILT = -0.42; // the face leans, as it does over the horizon
-
-  const onSphere = (lat, lon) => {
-    const a = (lat * Math.PI) / 180, b = (lon * Math.PI) / 180;
-    const x = Math.cos(a) * Math.sin(b), y = Math.sin(a);
-    return [
-      x * Math.cos(TILT) - y * Math.sin(TILT),
-      x * Math.sin(TILT) + y * Math.cos(TILT),
-      Math.cos(a) * Math.cos(b),
-    ];
-  };
-
-  // The seas roughly where they really are, so the eye recognises the Moon and
-  // not a planet. Latitude, longitude, radius in degrees, depth.
-  const SEAS = [
-    [33, -16, 19, 0.95], [28, 17, 11.5, 0.95], [8.5, 30, 14, 1], [17, 59, 8, 1],
-    [-6, 51, 11, 0.8], [-15, 35, 6, 0.8], [-20, -16, 11, 0.8], [-24, -39, 7, 0.95],
-    [22, -52, 15, 0.8], [5, -52, 14, 0.85], [-8, -47, 9, 0.7], [-10, -23, 8, 0.75],
-    [7, -31, 9, 0.7], [13, 4, 5, 0.6], [57, -24, 7, 0.55], [57, 2, 7, 0.55], [55, 26, 6, 0.45],
-    [-5, -68, 4, 0.8],
-  ].map(([lat, lon, r, depth]) => ({ at: onSphere(lat, lon), r: (r * Math.PI) / 180, depth }));
-
-  // Young bright craters: latitude, longitude, radius, light, rays.
-  const CRATERS = [
-    [-43, -11, 3.2, 0.3, 1], [10, -20, 3, 0.26, 0.45], [8, -38, 2, 0.22, 0.35],
-    [24, -47, 1.8, 0.28, 0.2], [16, 47, 1.6, 0.2, 0.25], [-9, 61, 2.6, 0.14, 0.1], [-32, 54, 2.2, 0.14, 0.2],
-  ].map(([lat, lon, r, light, rays]) => ({ at: onSphere(lat, lon), r: (r * Math.PI) / 180, light, rays }));
-
-  const paintMoon = (size) => {
-    const canvas = document.createElement("canvas");
-    const speck = seeded(88);
-    const R = size / 2 - 2;
-    const soft = Math.max(1.1, size * 0.0045); // a lens edge, not a vector one
-
-    return paint(canvas, size, size, (px, py, out) => {
-      const x = (px + 0.5 - size / 2) / R;
-      const y = -(py + 0.5 - size / 2) / R;
-      const r = Math.sqrt(x * x + y * y);
-      // Crisp on the lit side; the dark limb melts into the night, no outline.
-      const side = (x * SUN[0] + y * SUN[1]) / (Math.max(r, 0.01) * SUN_FLAT);
-      const edge = smooth(1 + soft / R, 1 - mix(0.16, soft / R, smooth(-0.95, -0.1, side)), r);
-      if (edge <= 0) { out[3] = 0; return; }
-
-      const k = r > 0.999 ? 0.999 / r : 1;
-      const nx = x * k, ny = y * k;
-      const nz = Math.sqrt(1 - nx * nx - ny * ny);
-
-      // Bend the coordinates so that the shores are uneven.
-      const bend = (o) =>
-        (noise(nx * 4.2 + o, ny * 4.2, nz * 4.2) - 0.5) * 0.2 +
-        (noise(nx * 10 + o, ny * 10, nz * 10) - 0.5) * 0.11 +
-        (noise(nx * 24 + o, ny * 24, nz * 24) - 0.5) * 0.05;
-      const wx = nx + bend(0), wy = ny + bend(40);
-
-      // Neighbouring seas add up and flow into each other.
-      let sea = 0;
-      for (const s of SEAS) {
-        const d2 = ((wx - s.at[0]) ** 2 + (wy - s.at[1]) ** 2 + (nz - s.at[2]) ** 2) / (s.r * s.r);
-        if (d2 < 6) sea += s.depth * Math.exp(-d2 * 0.85);
-      }
-
-      const coarse = noise(nx * 7 + 3, ny * 7, nz * 7) - 0.5;
-      const fine = noise(nx * 19, ny * 19 + 9, nz * 19) - 0.5;
-      const tiny = noise(nx * 43, ny * 43, nz * 43 + 5) - 0.5;
-      const land = 1 - smooth(0.2, 0.78, sea) * (0.86 + coarse * 0.7);
-      let albedo = mix(0.49, 0.9, land) + coarse * 0.12 + fine * mix(0.07, 0.11, land) + tiny * mix(0.03, 0.055, land);
-
-      for (const c of CRATERS) {
-        const dx = nx - c.at[0], dy = ny - c.at[1];
-        const dz = nz - c.at[2];
-        const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        albedo += c.light * Math.exp(-((d / c.r) ** 2));
-        if (c.rays && d < 1.1) {
-          const angle = Math.atan2(dy, dx);
-          const ray = smooth(0.5, 0.86, noise(Math.cos(angle + 0.6) * 4.3 + 20.37, Math.sin(angle + 0.6) * 4.3 + 8.61, c.r * 90 + 0.5));
-          albedo += ray * c.rays * 0.2 * Math.exp(-d * 3.1) * smooth(c.r * 0.6, c.r * 1.8, d);
-        }
-      }
-
-      const facing = nx * SUN[0] + ny * SUN[1] + nz * SUN[2] + (coarse * 0.1 + fine * 0.13 + tiny * 0.08);
-      const lit = smooth(-0.1, 0.5, facing);
-      const limb = mix(0.86, 1, smooth(0, 0.55, nz));
-      const light = clamp(albedo * limb * mix(0.55, 1, lit) * 1.03, 0, 1.08);
-      const dark = 0.42 + 0.24 * albedo;
-      const dust = (speck() + speck() - 1) * 7; // grain in the print itself
-
-      for (let c = 0; c < 3; c++) out[c] = mix(SHADOW[c] * dark, SILVER[c] * light, lit) + dust * (0.35 + 0.65 * lit);
-      out[3] = edge * 255;
-    });
-  };
-
-  // Canvas widths, in Moon diameters.
-  const GLOW_SPAN = 4.2;
-  const AIR_SPAN = 11;
-
-  // Tight bloom around the lit side. Lies over the disc, as it would on film.
-  const paintGlow = (canvas, size) => {
-    const R = size / GLOW_SPAN / 2;
-    const reach = GLOW_SPAN - 0.02;
-    paint(canvas, size, size, (px, py, out) => {
-      const x = (px + 0.5 - size / 2) / R, y = -(py + 0.5 - size / 2) / R;
-      const r = Math.sqrt(x * x + y * y);
-      const side = 0.54 + 0.46 * ((x * SUN[0] + y * SUN[1]) / (Math.max(r, 0.2) * SUN_FLAT));
-      const d = Math.abs(r - 1);
-      const body = r < 1
-        ? 0.07 + 0.2 * Math.exp(-d * 9)
-        : 0.17 * Math.exp(-d * 7) + 0.1 * Math.exp(-d * 1.9);
-      const alpha = body * clamp(side, 0.08, 1) * (1 - smooth(reach * 0.55, reach, r));
-      out[0] = SILVER[0]; out[1] = SILVER[1]; out[2] = SILVER[2];
-      out[3] = alpha * 255 + Math.random() * 1.6 - 0.8;
-    });
-  };
-
-  // Wide air: silver near the Moon, cooling into the night. Noise breaks banding.
-  const paintAir = (canvas, size) => {
-    const reach = AIR_SPAN / 2; // in Moon diameters
-    paint(canvas, size, size, (px, py, out) => {
-      const x = px + 0.5 - size / 2, y = py + 0.5 - size / 2;
-      const r = Math.sqrt(x * x + y * y) * (AIR_SPAN / size);
-      const fade = 1 - smooth(0.05, 1, r / reach);
-      const silver = 0.1 * Math.exp(-r * 1.05) * fade;
-      const air = 0.95 * fade ** 1.35;
-      const alpha = silver + air * (1 - silver);
-      for (let c = 0; c < 3; c++) out[c] = alpha > 0 ? (SILVER[c] * silver + AIR[c] * air * (1 - silver)) / alpha : 0;
-      out[3] = alpha * 255 + (Math.random() - 0.5) * 34 * Math.min(1, fade * 6);
-    });
-  };
-
-  // Moonlit mist falling from above the frame, once the Moon has left it.
-  const paintHaze = (canvas) =>
-    paint(canvas, 260, 260, (px, py, out) => {
-      const x = (px / 259 - 0.5) * 1.5, y = py / 259 + 0.12;
-      const fall = Math.exp(-(x * x * 1.5 + y * y * 2.6)) * (1 - smooth(0.62, 1.1, y));
-      const mist = mix(0.42, 1, smooth(0.26, 0.76, cloudNoise(x * 1.7 + 9.4, y * 5.4 + x * 0.5, 11.5)));
-      const cool = smooth(0, 0.8, y);
-      for (let c = 0; c < 3; c++) out[c] = mix(SILVER[c], SHADOW[c] * 2.2, cool);
-      out[3] = 255 * fall * mist * 0.2 + (Math.random() - 0.5) * 2.4;
-    });
-
-  // One long soft cloud that slides across the disc.
-  const paintCloud = () =>
-    paint(document.createElement("canvas"), 280, 150, (px, py, out) => {
-      const u = px / 279, v = py / 149;
-      const body = smooth(0, 0.34, u) * smooth(1, 0.66, u);
-      const puff = smooth(0.2, 0.72, cloudNoise(u * 5, v * 3.2, 2.5));
-      out[0] = 9; out[1] = 13; out[2] = 22;
-      out[3] = 255 * body * mix(0.42, 1, puff);
-    });
-
-  let moonPrint = null;
-  let cloudPrint = null;
-  let moonPx = 0;
-
-  const buildMoon = () => {
-    const size = el.moon.clientWidth;
-    const px = Math.round(clamp(size * Math.min(devicePixelRatio || 1, 3), 200, 560));
-    if (Math.abs(px - moonPx) < 2 && el.disc.dataset.size === String(size)) return;
-
-    if (Math.abs(px - moonPx) >= 2) moonPrint = paintMoon(px);
-    moonPx = px;
-    el.disc.width = el.disc.height = px;
-    el.disc.dataset.size = String(size);
-
-    if (!cloudPrint) {
-      cloudPrint = paintCloud();
-      paintGlow(el.glow, 460);
-      paintAir(el.air, 440);
-      paintHaze(el.haze);
-    }
-
-    const place = (canvas, span) => {
-      canvas.style.width = canvas.style.height = `${size * span}px`;
-      canvas.style.margin = `${(size * span) / -2}px 0 0 ${(size * span) / -2}px`;
-    };
-    place(el.disc, 1);
-    place(el.glow, GLOW_SPAN);
-    place(el.air, AIR_SPAN);
-    drawDisc(-1, 0);
-  };
-
-  // progress < 0: clear sky. 0..1: the cloud is passing.
-  const drawDisc = (progress, depth) => {
-    const ctx = el.disc.getContext("2d");
-    const s = moonPx;
-    ctx.globalCompositeOperation = "source-over";
-    ctx.globalAlpha = 1;
-    ctx.clearRect(0, 0, s, s);
-    ctx.drawImage(moonPrint, 0, 0);
-    if (progress < 0) return;
-
-    ctx.globalCompositeOperation = "source-atop";
-    ctx.globalAlpha = clamp(depth * 1.55);
-    const w = s * 2.7, h = s * 1.45;
-    ctx.translate(s / 2, s / 2);
-    ctx.rotate(-0.16);
-    ctx.drawImage(cloudPrint, mix(-s * 0.55 - w, s * 0.55, progress), -h / 2, w, h);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-  };
-
-
-  /* -------------------------------------------------------------- the cloud */
-
-  // Every 6–10 s, start to start, never the same beat twice.
-  const cloud = {
-    startsAt: Infinity,
-    length: 3.6,
-    depth: 0.34,
-    gap: 0,
-
-    schedule(at) {
-      this.startsAt = at;
-      this.length = between(3.2, 4.4);
-      this.depth = between(0.3, 0.4);
+    // The Moon, the line, the first cloud, and `tap` as the light comes back.
+    IDLE_LOCKED({ on, keep }) {
+      raiseNight();
+      gsap.set([el.title, el.word, el.pull], { opacity: 0 });
+      el.enter.setAttribute("aria-label", "tap");
+      light.exposure = 0;
+      moon.cloud.startsAt = Infinity;
+      keep(gsap.timeline()
+        .to(light, { exposure: 1, duration: 3.4, ease: "sine.inOut" }, 0.4)
+        .to(el.title, { opacity: 1, duration: 2.2, ease: "sine.inOut" }, 2.7)
+        .call(() => moon.cloud.schedule(seconds()), null, 4.7)
+        .to(el.word, { opacity: 1, duration: 1.8, ease: "sine.inOut" }, 6.7));
+      on(el.enter, "click", () => { if (light.exposure > 0.55) go("AMBIENT"); });
     },
 
-    // How much light is missing at this moment, and where the cloud is.
-    read(now) {
-      const p = (now - this.startsAt) / this.length;
-      if (!(p >= 0)) return { dip: 0, progress: -1 };
-      if (p >= 1) {
-        let gap;
-        do gap = between(6, 10); while (Math.abs(gap - this.gap) < 1);
-        this.gap = gap;
-        this.schedule(Math.max(now + 1.6, this.startsAt + gap));
-        return { dip: 0, progress: -1 };
-      }
-      const shade = smooth(0.08, 0.46, p) * smooth(0.97, 0.52, p);
-      return { dip: shade * this.depth, progress: p };
+    // The street comes up, `tap` becomes `hold`. From here the night can be pulled shut.
+    AMBIENT({ on }, { from }) {
+      if (from === "SILENCE_GAP") raiseNight();
+      light.charge = 0;
+      sound.unlock(); // inside the viewer's gesture: browsers allow sound only here
+      sound.openStreet(1.5);
+      film.prepare();
+
+      if (moon.cloud.startsAt === Infinity) moon.cloud.schedule(seconds() + 4);
+      el.enter.setAttribute("aria-label", "hold");
+      gsap.to(light, { exposure: 1, duration: 1, ease: "sine.out" });
+      gsap.to(el.title, { opacity: 1, duration: 1.2, ease: "sine.out" });
+      gsap.to(el.word, { opacity: 0, duration: 0.6, ease: "sine.inOut" });
+      gsap.to(el.pull, { opacity: 1, duration: 1.2, delay: 0.35, ease: "sine.inOut" });
+
+      const ready = seconds() + (from === "IDLE_LOCKED" ? 0.7 : 0); // a double click is one click
+      on(el.enter, "pointerdown", (press) => {
+        if (press.button === 0 && press.isPrimary && seconds() > ready) go("CHARGING", { press });
+      });
+      on(el.enter, "click", (event) => {
+        if (event.detail === 0 && seconds() > ready) go("CHARGING"); // keyboard, screen reader
+      });
     },
-  };
 
+    // One number, light.charge, drives the picture and the sound. A hand moves it
+    // (hold, drag, let go), or a plain click plays it from start to end.
+    CHARGING(scope, { press }) {
+      const { on, keep } = scope;
+      const LINE = 0.85; // where the night has become a line
+      const click = CONFIG.chargeClickDuration / 1000;
+      const holdTime = CONFIG.chargeHoldDuration / 1000;
+      let mode = "";
+      let finger = null;
+      let pressedAt = 0, startY = 0, pull = 0, held = 0, speed = 0;
 
-  /* ---------------------------------------------------------- stars and dust */
-
-  const sky = { width: 0, height: 0, ratio: 1, stars: [], dust: [] };
-
-  const mote = (() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 32;
-    const ctx = canvas.getContext("2d");
-    const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
-    g.addColorStop(0, "rgba(217,220,224,1)");
-    g.addColorStop(0.28, "rgba(217,220,224,.5)");
-    g.addColorStop(1, "rgba(217,220,224,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 32, 32);
-    return canvas;
-  })();
-
-  const buildSky = () => {
-    const { clientWidth: width, clientHeight: height } = el.sky;
-    const ratio = Math.min(devicePixelRatio || 1, 2);
-    if (width === sky.width && height === sky.height && ratio === sky.ratio) return;
-    Object.assign(sky, { width, height, ratio });
-    el.sky.width = Math.round(width * ratio);
-    el.sky.height = Math.round(height * ratio);
-
-    const random = seeded(23);
-    const span = (a, b) => a + random() * (b - a);
-    const area = width * height;
-
-    sky.stars = Array.from({ length: Math.round(clamp(area / 17000, 18, 64)) }, () => ({
-      x: random() * width, y: random() * height,
-      size: span(1.8, 3.2), light: span(0.3, 0.85) * span(0.6, 1),
-      phase: random() * 6.28, pace: span(0.16, 0.42),
-    }));
-
-    // A few motes sit close to the lens: larger, softer, dimmer.
-    sky.dust = Array.from({ length: Math.round(clamp(area / 15000, 20, 58)) }, (_, i) => {
-      const near = i % 7 === 0;
-      return {
-        x: random() * width, y: random() * height,
-        size: near ? span(10, 20) : span(2.4, 5),
-        light: near ? span(0.05, 0.1) : span(0.28, 0.62),
-        vx: span(-3.4, 1.2) * (near ? 1.7 : 1), vy: span(-3.6, -0.7) * (near ? 1.7 : 1),
-        sway: span(3, 11), phase: random() * 6.28, pace: span(0.1, 0.3),
+      const hold = (event) => {
+        mode = "hold";
+        finger = event.pointerId;
+        pressedAt = seconds();
+        startY = event.clientY;
+        pull = 0;
+        held = light.charge;
       };
-    });
-  };
 
-  const drawSky = (time, dt, light, moonAt) => {
-    const ctx = el.sky.getContext("2d");
-    const { width, height, ratio } = sky;
-    const calm = isCalm();
-    const reach = Math.max(width, height) * 0.62;
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.clearRect(0, 0, width, height);
+      const play = () => {
+        mode = "play";
+        const left = clamp((1 - light.charge) / (1 - LINE));
+        const timeline = gsap.timeline();
+        if (light.charge < LINE) timeline.to(light, { charge: LINE, duration: click * 0.86, ease: "power2.in" });
+        keep(timeline.to(light, { charge: 1, duration: Math.max(0.12, click * 0.14 * left), ease: "none" }));
+      };
 
-    for (const s of sky.stars) {
-      // Stars fade out next to the Moon: its light washes them away.
-      const d = Math.hypot(s.x - moonAt.x, s.y - moonAt.y);
-      const clear = smooth(moonAt.size * 0.62, moonAt.size * 1.9, d);
-      const flicker = calm ? 0.85 : 0.78 + 0.22 * Math.sin(time * s.pace * 6.28 + s.phase);
-      ctx.globalAlpha = s.light * clear * flicker * state.exposure;
-      ctx.drawImage(mote, s.x - s.size / 2, s.y - s.size / 2, s.size, s.size);
-    }
-
-    for (const m of sky.dust) {
-      if (!calm) {
-        m.x += m.vx * dt;
-        m.y += m.vy * dt;
-        if (m.x < -20) m.x = width + 20; else if (m.x > width + 20) m.x = -20;
-        if (m.y < -20) m.y = height + 20;
-      }
-      const x = m.x + (calm ? 0 : Math.sin(time * m.pace + m.phase) * m.sway);
-      // Dust is only visible because the Moon lights it.
-      const d = Math.hypot(x - moonAt.x, m.y - moonAt.y);
-      ctx.globalAlpha = clamp(m.light * (0.24 + 0.95 * (1 - smooth(0, reach, d))) * light);
-      ctx.drawImage(mote, x - m.size / 2, m.y - m.size / 2, m.size, m.size);
-    }
-    ctx.globalAlpha = 1;
-  };
-
-
-  /* ------------------------------------------------------------- film grain */
-
-  // coarse: 1 is 35 mm. Chapter 2 will ask for something close to 1.8 (16 mm).
-  // Printed at device resolution, so the crystals stay sharp on Retina.
-  const setGrain = ({ coarse = 1, strength = 1 } = {}) => {
-    const ratio = Math.min(devicePixelRatio || 1, 3);
-    const size = ratio > 1 ? 512 : 320;
-    const random = seeded(511);
-    let field = Float32Array.from({ length: size * size }, () => random() + random() + random() - 1.5);
-
-    // Blur along x, then y, wrapping at the edges: crystals about 0.8 px wide.
-    const sigma = Math.max(0.42, 0.36 * ratio * coarse);
-    const reach = Math.ceil(sigma * 2.5);
-    const kernel = Array.from({ length: reach * 2 + 1 }, (_, i) => Math.exp(-((i - reach) ** 2) / (2 * sigma * sigma)));
-    const gain = 1 / Math.sqrt(kernel.reduce((sum, k) => sum + k * k, 0)); // same contrast at any size
-    for (const step of [1, size]) {
-      const next = new Float32Array(size * size);
-      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-        let v = 0;
-        for (let k = -reach; k <= reach; k++) {
-          v += kernel[k + reach] * (step === 1
-            ? field[y * size + ((x + k + size) % size)]
-            : field[((y + k + size) % size) * size + x]);
+      const release = (event) => {
+        if (mode !== "hold" || (event.pointerId ?? finger) !== finger) return;
+        const tap = event.type === "pointerup" && seconds() - pressedAt < 0.22 && Math.abs(event.clientY - startY) < 8;
+        if (tap || light.charge >= CONFIG.chargeReleasePoint) play();
+        else {
+          mode = "back";
+          speed = Math.min(speed, 0.6);
         }
-        next[y * size + x] = v * gain;
-      }
-      field = next;
+      };
+
+      if (press) hold(press); else play();
+      on(window, "pointerdown", (event) => {
+        if (mode === "back" && event.button === 0 && event.isPrimary) hold(event);
+      });
+      on(window, "pointermove", (event) => {
+        if (mode !== "hold" || event.pointerId !== finger) return;
+        const moved = event.clientY - startY;
+        pull = Math.sign(moved) * Math.max(0, Math.abs(moved) - 6) / (innerHeight * 0.45);
+      });
+      for (const end of ["pointerup", "pointercancel", "blur"]) on(window, end, release);
+      on(window, "contextmenu", (event) => event.preventDefault());
+
+      scope.frame = (dt) => {
+        const before = light.charge;
+        if (mode === "hold") {
+          held = Math.min(1, held + (dt / holdTime) * (0.5 + 1.3 * light.charge));
+          const aim = clamp(held + pull);
+          light.charge += (aim - light.charge) * ease(dt, 0.07);
+          if (aim === 1 && light.charge > 0.985) light.charge = 1;
+          speed = (light.charge - before) / dt;
+        } else if (mode === "back") {
+          // A spring with exactly enough friction: comes back softly and never swings past.
+          const stiff = 4.4;
+          speed -= (stiff * stiff * light.charge + 2 * stiff * speed) * dt;
+          light.charge = clamp(light.charge + speed * dt);
+        }
+        sound.charge(light.charge);
+        if (light.charge >= 1) go("SILENCE_GAP");
+        else if (mode === "back" && light.charge < 0.002) {
+          sound.discharge();
+          go("AMBIENT");
+        }
+      };
+    },
+
+    // Digital zero. The line and the film itself stand still. Everything heavy happens
+    // here, where nobody can see a dropped frame.
+    SILENCE_GAP(scope) {
+      const tearAt = seconds() + sound.silenceThenDrop(CONFIG.silenceGapMs / 1000);
+      openStory();
+      scope.frame = () => { if (seconds() >= tearAt - 0.008) go("SHATTER_IMPACT"); };
+    },
+
+    SHATTER_IMPACT({ keep }) {
+      dust.tear(LINE_REACH);
+      light.charge = 0;
+      gsap.fromTo(light, { flare: 1 }, { flare: 0, duration: isCalm() ? 1.6 : 0.7, ease: "power2.out" });
+      gsap.fromTo(light, { develop: 0 }, { develop: 1, duration: isCalm() ? 2 : 1.3, delay: isCalm() ? 0.3 : 0.05, ease: isCalm() ? "sine.inOut" : "sine.out" });
+      gsap.to(light, { dust: 1, duration: 2, delay: 0.6, ease: "sine.inOut" });
+      openLids();
+      unlockScroll();
+      playing = true;
+      sound.playSong(CONFIG.musicFadeIn, CONFIG.musicDelay);
+      keep(gsap.delayedCall(CONFIG.shatterDuration / 1000, go, ["PLAYING_CH1"]));
+    },
+
+    // The film runs, the song goes on under every chapter.
+    PLAYING_CH1({ keep }) {
+      player.open();
+      keep(gsap.delayedCall(3, () => {
+        el.earth.loading = "eager"; // fetch and decode the last frame long before it is needed
+        el.earth.decode().catch(() => {});
+      }));
+      keep(gsap.delayedCall(28, () => { if (scrollY < 40) el.more.classList.add("is-here"); }));
+    },
+  };
+
+
+  /* --------------------------------------------------------------- chapters */
+
+  let lenis = null;
+  let triggers = [];
+  let openedAt = 0;
+
+  const glideScroll = (time) => lenis.raf(time * 1000);
+
+  // Chapter 0 in place, everything after it folded away. Also the clean slate of a restart.
+  const raiseNight = () => {
+    triggers.forEach((trigger) => trigger.kill());
+    triggers = [];
+    if (lenis) {
+      gsap.ticker.remove(glideScroll);
+      lenis.destroy();
+      lenis = null;
     }
-
-    const tile = paint(document.createElement("canvas"), size, size, (x, y, out) => {
-      const v = field[y * size + x];
-      out[0] = out[1] = out[2] = v > 0 ? 226 : 0;
-      out[3] = Math.min(255, Math.abs(v) * (v > 0 ? 13 : 20) * strength);
-    });
-    tile.toBlob((blob) => {
-      const url = URL.createObjectURL(blob);
-      el.grain.style.backgroundImage = `url(${url})`;
-      el.grain.style.backgroundSize = `${size / ratio}px`;
-    });
+    gsap.killTweensOf([light, ...el.lids]);
+    Object.assign(light, { charge: 0, flare: 0, develop: 0, room: 1, end: 0, dust: 0 });
+    playing = false;
+    leaving = false;
+    player.close();
+    film.reset();
+    dust.reset();
+    el.more.classList.remove("is-here");
+    el.finale.classList.remove("is-here");
+    for (const node of [...el.chapters, ...el.lids]) node.hidden = true;
+    el.tube.hidden = false;
+    el.haze.style.opacity = 0;
+    root.classList.add("is-locked");
+    scrollTo(0, 0);
+    moon.measure();
   };
 
-  let grainAt = 0;
-  const moveGrain = (time) => {
-    if (isCalm() || time - grainAt < 1 / 12) return;
-    grainAt = time;
-    el.grain.style.transform = `translate3d(${Math.round(between(-130, 130))}px, ${Math.round(between(-130, 130))}px, 0)`;
+  // Called under closed lids: lay the chapters out and get the first frame rolling.
+  const openStory = () => {
+    gsap.set(el.lids, { yPercent: 0, opacity: 1 });
+    for (const node of [...el.lids, ...el.chapters]) node.hidden = false;
+    el.tube.hidden = true;
+    triggers = [
+      ScrollTrigger.create({
+        trigger: el.room, start: "top top", end: "bottom bottom",
+        onUpdate: ({ progress }) => { light.room = 1 - smooth(0.18, 1, progress); },
+      }),
+      ScrollTrigger.create({
+        trigger: el.finale, start: "top top", end: "bottom bottom",
+        onUpdate: ({ progress }) => {
+          light.end = smooth(0, 0.78, progress);
+          el.finale.classList.toggle("is-here", progress > 0.72);
+          player.aside(progress > 0.3);
+        },
+      }),
+    ];
+    ScrollTrigger.refresh();
   };
+
+  const openLids = () => {
+    const away = { onComplete: () => el.lids.forEach((lid) => { lid.hidden = true; }) };
+    if (isCalm()) {
+      gsap.to(el.lids, { opacity: 0, duration: 1.8, ease: "sine.inOut", ...away });
+      return;
+    }
+    gsap.to(el.lidTop, { yPercent: -100, duration: 1.7, delay: 0.05, ease: "expo.out", ...away });
+    gsap.to(el.lidBottom, { yPercent: 100, duration: 1.7, delay: 0.05, ease: "expo.out" });
+  };
+
+  const unlockScroll = () => {
+    root.classList.remove("is-locked");
+    el.story.focus({ preventScroll: true });
+    openedAt = seconds();
+    if (isCalm()) return;
+    // Lenis smooths the wheel only. The scroll comes back gradually: a wheel still
+    // spinning from chapter 0 does not throw the viewer past the first shot.
+    lenis = new Lenis({
+      lerp: 0.075,
+      wheelMultiplier: 0.85,
+      virtualScroll: (move) => { move.deltaY *= smooth(0.3, 1.8, seconds() - openedAt); },
+    });
+    lenis.on("scroll", ScrollTrigger.update);
+    gsap.ticker.add(glideScroll);
+  };
+
+  // `again?`: the eyes close, the song leaves, and the Moon comes up as if for the first time.
+  let leaving = false;
+  const resetToStart = () => {
+    if (leaving || state !== "PLAYING_CH1") return;
+    leaving = true;
+    playing = false;
+    player.close();
+    sound.reset(1.3);
+    lenis?.stop();
+    gsap.killTweensOf(el.lids);
+    el.lids.forEach((lid) => { lid.hidden = false; });
+    gsap.timeline({ onComplete: go, onCompleteParams: ["IDLE_LOCKED"] })
+      .fromTo(el.lidTop, isCalm() ? { yPercent: 0, opacity: 0 } : { yPercent: -100, opacity: 1 },
+        { yPercent: 0, opacity: 1, duration: 1.5, ease: "sine.inOut" }, 0)
+      .fromTo(el.lidBottom, isCalm() ? { yPercent: 0, opacity: 0 } : { yPercent: 100, opacity: 1 },
+        { yPercent: 0, opacity: 1, duration: 1.5, ease: "sine.inOut" }, 0)
+      .to(light, { dust: 0, duration: 1.2, ease: "sine.inOut" }, 0);
+  };
+
+
+  /* --------------------------------------------------------------- playback */
+
+  let playing = false; // what the viewer asked for; song and video both follow it
+  let rolling = false;
+
+  const setPlaying = (value) => {
+    playing = value;
+    if (playing) sound.playSong(); else sound.pauseSong();
+    player.update();
+  };
+
+  // The video rests while it cannot be seen. The song never does.
+  const followFilm = (dt) => {
+    const wanted = playing && light.room > 0.002 && !document.hidden;
+    if (wanted !== rolling) {
+      rolling = wanted;
+      if (rolling) film.play(); else film.pause();
+    }
+    film.frame(dt);
+  };
+
+  const player = createPlayer(el.player, el.song, {
+    hideAfter: CONFIG.controlsHideMs,
+    isPlaying: () => playing,
+    isMuted: () => sound.muted,
+    toggle: () => setPlaying(!playing),
+    mute: () => {
+      sound.mute(!sound.muted);
+      player.update();
+    },
+    jump: sound.seekSong,
+    replay: () => {
+      sound.seekSong(0);
+      film.restart();
+      if (!playing) setPlaying(true);
+    },
+  });
+
+  // Media keys and headphones pause the song behind our back: the picture follows.
+  el.song.addEventListener("pause", () => {
+    if (playing && !document.hidden) {
+      sound.pauseSong();
+      playing = false;
+      player.update();
+    }
+  });
 
 
   /* ------------------------------------------------------------ render loop */
 
-  const geometry = { x: 0, y: 0, size: 0 };
-
-  const measure = () => {
-    buildMoon();
-    buildSky();
-    geometry.x = el.moon.offsetLeft + el.moon.clientWidth / 2;
-    geometry.y = el.moon.offsetTop + el.moon.clientHeight / 2;
-    geometry.size = el.moon.clientWidth;
-  };
-
+  const LINE_REACH = 0.8; // half of the final line, as a share of half the frame
+  const lean = { x: 0, y: 0, toX: 0, toY: 0 };
   let last = 0;
-  let clouded = false;
+  let grainAt = 0;
+
+  // The night folding like an old tube going dark.
+  const foldNight = () => {
+    const p = light.charge;
+    const fold = clamp(p / 0.85) ** 1.6;
+    if (isCalm()) {
+      el.tube.style.transform = "none";
+      el.tube.style.opacity = 1 - smooth(0.1, 0.85, p);
+      el.bleach.style.opacity = 0;
+    } else {
+      const tremble = smooth(0.04, 0.8, p) * 0.5; // less than a pixel
+      const x = between(-tremble, tremble).toFixed(3), y = between(-tremble, tremble).toFixed(3);
+      el.tube.style.transform = p === 0 ? "none"
+        : `translate3d(${x}px, ${y}px, 0) scale(${mix(1, 1.12, fold).toFixed(5)}, ${mix(1, 0.004, fold).toFixed(5)})`;
+      el.tube.style.opacity = 1 - smooth(0.86, 0.94, p);
+      el.bleach.style.opacity = (fold ** 2.4 * 0.92).toFixed(3);
+    }
+    el.edge.style.opacity = smooth(0, 0.3, p).toFixed(3);
+    el.pullFill.style.transform = `scaleY(${Math.sqrt(p).toFixed(4)})`;
+  };
 
   const render = (ms) => {
     requestAnimationFrame(render);
     const time = ms / 1000;
-    const dt = Math.min(0.05, time - last);
+    const dt = clamp(time - last, 0.001, 0.05);
     last = time;
+
+    const before = state;
+    scope.frame?.(dt);
+    if (before === "SILENCE_GAP" && state === before) return; // not even the grain moves
+
     const calm = isCalm();
+    const p = light.charge;
+    const pulse = calm ? 0 : sound.bass(dt, time) * CONFIG.bassBreath;
+    const breath = calm ? 0 : Math.sin(time * 0.52) * 0.6 + Math.sin(time * 0.31 + 1.1) * 0.4;
 
-    // Two slow waves that never quite meet, about ten seconds each.
-    const breath = calm ? 0 : Math.sin(time * 0.604) * 0.7 + Math.sin(time * 0.371 + 1.3) * 0.3;
-    const { dip, progress } = cloud.read(time);
-    const light = state.exposure * (1 - dip);
-
-    // Scrolling away: the Moon climbs out of the frame, its light stays above.
-    const top = -geometry.y - geometry.size * 0.72;
-    const y = calm
-      ? Math.max(top, -scrollY)
-      : mix(-geometry.size * 0.16 * state.lift, top, state.leave);
-    const away = clamp(y / top);
-    el.moon.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0)`;
-
-    el.disc.style.opacity = state.exposure * (calm ? 1 - dip : 1 - dip * 0.35);
-    el.glow.style.opacity = clamp(light * (0.86 + breath * 0.13) * (1 - dip * 0.45));
-    el.glow.style.transform = `scale(${(1 + breath * 0.018).toFixed(4)})`;
-    el.air.style.opacity = clamp(state.exposure * (1 - dip * 0.55) * (0.93 + breath * 0.06));
-    el.air.style.transform = `scale(${(1 + breath * 0.012 + away * 0.5).toFixed(4)})`;
-
-    const drift = calm ? 0 : Math.sin(time * 0.055) * 7;
-    el.haze.style.opacity = (smooth(0.3, 1, away) * light * (0.92 + breath * 0.08)).toFixed(3);
-    el.haze.style.transform = `translate3d(${drift.toFixed(3)}%, 0, 0)`;
-
-    if (!calm && progress >= 0) {
-      drawDisc(progress, dip);
-      clouded = true;
-    } else if (clouded) {
-      drawDisc(-1, 0);
-      clouded = false;
+    if (!el.tube.hidden) {
+      // Chapter 0
+      lean.x += (lean.toX - lean.x) * ease(dt, 0.9);
+      lean.y += (lean.toY - lean.y) * ease(dt, 0.9);
+      const dip = moon.draw(time, dt, { exposure: light.exposure, surge: smooth(0, 0.7, p), lean });
+      // The words are lit by the same Moon, and the wind that carries the cloud lifts with it.
+      for (const node of el.lit) node.style.opacity = (1 - dip * 0.95).toFixed(3);
+      sound.breeze(dip);
+      foldNight();
+    } else {
+      // Everything after it
+      el.roomStage.style.opacity = (light.room * light.develop).toFixed(3);
+      el.finaleStage.style.opacity = light.end.toFixed(3);
+      const dark = (1 - light.room) * (1 - light.end);
+      const drift = calm ? 0 : Math.sin(time * 0.055) * 5;
+      el.haze.style.transform = `translate3d(${drift.toFixed(3)}%, 0, 0)`;
+      el.haze.style.opacity = (dark * (0.82 + breath * 0.18) * (1 + pulse * 0.1)).toFixed(3);
+      if (scrollY > 40) el.more.classList.remove("is-here");
+      followFilm(dt);
     }
 
-    // The words are lit by the same Moon.
-    if (!entered) for (const node of el.lit) node.style.opacity = (1 - dip * 0.95).toFixed(3);
-
-    drawSky(time, dt, light, { x: geometry.x, y: geometry.y + y, size: geometry.size });
-    moveGrain(time);
-  };
-
-
-  /* ----------------------------------------------------------------- scenes */
-
-  // One function per [data-scene] section, called once when the section opens.
-  // Chapters: remove `hidden` in index.html and add the scene here.
-  const scenes = {
-    night(section) {
-      if (!hasMotion) {
-        const follow = () => { state.leave = clamp(scrollY / section.offsetHeight); };
-        addEventListener("scroll", follow, { passive: true });
-        return;
-      }
-      ScrollTrigger.create({
-        trigger: section,
-        start: "top bottom",
-        end: "bottom bottom",
-        onUpdate: (self) => { state.leave = self.progress; },
-      });
-    },
-    // room(section) {}      1. the video, held in frame
-    // remains(section) {}   2. stills and lines, drifting; setGrain({ coarse: 1.8 })
-    // void(section) {}      3. the window
-    // again(section) {}     4. back to the Moon
-  };
-
-
-  /* --------------------------------------------------------- the way inside */
-
-  let entered = false;
-  let intro = null;
-  let lenis = null;
-
-  const openStory = () => {
-    // Keep the frame at its current height while the address bar folds.
-    root.style.setProperty("--frame", `${el.story.querySelector(".opening").offsetHeight}px`);
-    el.enter.hidden = true;
-    $(".night").hidden = false;
-    root.classList.remove("is-locked");
-    el.story.focus({ preventScroll: true });
-
-    // Lenis smooths the wheel only. Touch keeps native iOS scrolling, no snapping.
-    if (Lenis && hasMotion && !isCalm()) {
-      lenis = new Lenis({ lerp: 0.075, wheelMultiplier: 0.85, syncTouch: false });
-      lenis.on("scroll", ScrollTrigger.update);
-      gsap.ticker.add((time) => lenis.raf(time * 1000));
-      gsap.ticker.lagSmoothing(0);
-    }
-
-    document.querySelectorAll("[data-scene]:not([hidden])").forEach((section) => {
-      scenes[section.dataset.scene]?.(section);
+    dust.draw(time, dt, {
+      glow: smooth(0.5, 0.95, p) * (calm ? 0.8 : between(0.92, 1)) + light.flare,
+      line: smooth(0.8, 0.9, p) + (calm ? light.flare : 0),
+      reach: p ? mix(1.05, LINE_REACH, smooth(0.8, 1, p)) : LINE_REACH,
+      bloom: p || calm ? 0 : 1 - light.flare,
+      light: light.dust * mix(1, 0.7, light.room),
+      pulse,
+      travel: scrollY,
     });
-    if (hasMotion) ScrollTrigger.refresh();
-  };
 
-  const enter = () => {
-    if (entered || state.exposure < 0.55) return;
-    entered = true;
-
-    // Runs inside the user's gesture. Audio and video must start from a listener
-    // of this event: iOS allows sound only here.
-    document.dispatchEvent(new CustomEvent("story:enter"));
-
-    if (!hasMotion) {
-      el.title.style.opacity = el.word.style.opacity = 0;
-      openStory();
-      return;
+    const edges = el.tube.hidden ? 1 + pulse * 0.2 + breath * 0.04 : 0.3 + smooth(0, 0.55, p);
+    el.vignette.style.setProperty("--amount", edges.toFixed(3));
+    el.grain.style.setProperty("--amount", ((1 - smooth(0.6, 0.95, p)) * (1 + pulse * 0.3)).toFixed(3));
+    if (!calm && time - grainAt > 1 / 12) {
+      grainAt = time;
+      el.grain.style.transform = `translate3d(${Math.round(between(-130, 130))}px, ${Math.round(between(-130, 130))}px, 0)`;
     }
-
-    intro?.kill();
-    if (cloud.startsAt === Infinity) cloud.schedule(performance.now() / 1000 + 4); // tapped before the first one
-    gsap.timeline()
-      .to(state, { exposure: 1, duration: 1, ease: "sine.out" }, 0)
-      .to(el.word, { opacity: 0, duration: 0.5, ease: "power2.out" }, 0)
-      .to(el.title, { opacity: 0, duration: 1.7, ease: "sine.inOut" }, 0.1)
-      .to(state, { lift: 1, duration: 3.4, ease: "sine.inOut" }, 0.3)
-      .call(openStory, null, 1.3);
   };
 
-  const playIntro = () => {
-    const now = performance.now() / 1000;
-    if (!hasMotion) {
-      state.exposure = 1;
-      el.title.style.opacity = el.word.style.opacity = 1;
-      cloud.schedule(now + 3);
-      return;
+
+  /* ------------------------------------------------------- the outside world */
+
+  // A tab that is out of sight: whatever was about to go off does not, and what was
+  // playing pauses softly and waits.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      sound.cancelDrop();
+      if (state === "CHARGING" || state === "SILENCE_GAP") {
+        sound.discharge();
+        go("AMBIENT");
+      }
+      if (state === "SHATTER_IMPACT") go("PLAYING_CH1");
+      if (state === "PLAYING_CH1" && !CONFIG.pauseWhenHidden) return;
+      if (playing) {
+        sound.pauseSong(0.06);
+        film.pause();
+        rolling = false; // picks up again with the first visible frame
+      }
+      sound.hush();
+    } else {
+      sound.wake();
+      if (playing) sound.playSong(0.9, 0.1);
     }
-    // The Moon, the line, the first cloud, and `tap` as the light comes back.
-    intro = gsap.timeline()
-      .to(state, { exposure: 1, duration: 3.4, ease: "sine.inOut" }, 0.4)
-      .to(el.title, { opacity: 1, duration: 2.2, ease: "sine.inOut" }, 2.7)
-      .call(() => cloud.schedule(performance.now() / 1000), null, 4.7)
-      .to(el.word, { opacity: 1, duration: 1.8, ease: "sine.inOut" }, 6.7);
-  };
+  });
+
+  // Also a second chance for browsers that refused to start the sound.
+  addEventListener("pointerdown", () => { if (state !== "IDLE_LOCKED") sound.resume(); });
+
+  addEventListener("pointermove", (event) => {
+    if (event.pointerType !== "mouse" || isCalm()) return;
+    lean.toX = (event.clientX / innerWidth) * 2 - 1;
+    lean.toY = (event.clientY / innerHeight) * 2 - 1;
+  }, { passive: true });
+
+  // Chapter 0 answers Enter and Space even when nothing is focused.
+  addEventListener("keydown", (event) => {
+    if (event.target !== document.body || el.tube.hidden || event.repeat) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      el.enter.click();
+    }
+  });
+
+  addEventListener("resize", () => {
+    if (!el.tube.hidden) moon.measure();
+    dust.measure();
+  });
+
+  el.again.addEventListener("click", resetToStart);
 
 
   /* ------------------------------------------------------------------ start */
 
-  el.enter.addEventListener("click", enter);
-  addEventListener("keydown", (event) => {
-    if (event.target === document.body && (event.key === "Enter" || event.key === " ")) enter();
-  });
-
-  // A folding address bar only changes the height: ignore that after the tap.
-  let lastWidth = innerWidth;
-  addEventListener("resize", () => {
-    if (entered && innerWidth === lastWidth) return;
-    lastWidth = innerWidth;
-    if (entered) {
-      root.style.removeProperty("--frame");
-      root.style.setProperty("--frame", `${innerHeight}px`);
-    }
-    measure();
-    if (hasMotion) ScrollTrigger.refresh();
-  });
-
-  setGrain();
-  measure();
-  requestAnimationFrame(render);
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  root.classList.add("is-locked");
+  paintGrain(el.grain);
+  paintHaze(el.haze);
+  moon.measure();
+  dust.measure();
 
   // Let the typeface arrive first, but never keep the frame waiting for long.
-  const typeReady = document.fonts
-    ? Promise.all([document.fonts.load("300 32px 'Cormorant Garamond'"), document.fonts.load("300 14px Inter")])
-    : Promise.resolve();
-  Promise.race([typeReady, new Promise((done) => setTimeout(done, 1500))]).catch(() => {}).then(playIntro);
+  const typeface = async () => {
+    const sheet = $(".fonts");
+    if (!sheet.sheet) await new Promise((done) => sheet.addEventListener("load", done, { once: true }));
+    await Promise.all([document.fonts.load("300 32px 'Cormorant Garamond'"), document.fonts.load("300 14px Inter")]);
+  };
+  Promise.race([typeface(), new Promise((done) => setTimeout(done, 1500))]).catch(() => {}).then(() => {
+    go("IDLE_LOCKED");
+    requestAnimationFrame(render);
+  });
 })();

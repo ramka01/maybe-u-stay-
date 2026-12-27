@@ -15,48 +15,101 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300&family=Inter:wght@300&display=swap">
+  <!-- Never holds the page back: if the fonts are out of reach, the story opens in Georgia. -->
+  <link class="fonts" rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300&family=Inter:wght@300&display=swap">
   <link rel="stylesheet" href="./styles.css">
 
-  <script defer src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js" integrity="sha384-3vCAhD+a3BOliP3QqjQINn6ZWiZxoqu0WFxX5ZQZgqekDZuSb1mJBrrLMmu94H8f" crossorigin="anonymous"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/ScrollTrigger.min.js" integrity="sha384-H2WL1iy/jKQQ7MTHU2hskZKNHTYWWD/KgKE1vCNnaWY8An2ESTh23KN/fTp8XS3j" crossorigin="anonymous"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/lenis@1.3.32/dist/lenis.min.js" integrity="sha384-RQrdVij4tV17GVCNldm7ZbzebBRU7iihAQXwoA4F85FcNnzI8ONL7CQz4U/GWj1D" crossorigin="anonymous"></script>
+  <script defer src="./vendor/gsap.min.js"></script>
+  <script defer src="./vendor/ScrollTrigger.min.js"></script>
+  <script defer src="./vendor/lenis.min.js"></script>
+  <script defer src="./js/tools.js"></script>
+  <script defer src="./js/moon.js"></script>
+  <script defer src="./js/dust.js"></script>
+  <script defer src="./js/sound.js"></script>
+  <script defer src="./js/film.js"></script>
+  <script defer src="./js/player.js"></script>
   <script defer src="./app.js"></script>
 </head>
 <body>
 
-  <!-- Night air and the Moon. Fixed behind every chapter. -->
-  <div class="film" aria-hidden="true">
-    <div class="moon">
-      <canvas class="moon-air"></canvas>
-      <canvas class="moon-disc"></canvas>
-      <canvas class="moon-glow"></canvas>
-    </div>
-    <canvas class="haze"></canvas>
-    <canvas class="sky"></canvas>
-  </div>
+  <!-- Moonlit air behind the dark chapters. -->
+  <canvas class="haze" aria-hidden="true"></canvas>
 
   <main id="story" tabindex="-1">
 
-    <!-- Chapter 0. The Moon: the way in. -->
-    <section class="opening" data-scene="moon">
+    <!-- Chapter 0. The Moon. The whole block folds into one line. -->
+    <section class="tube" data-chapter="moon">
+      <div class="night" aria-hidden="true">
+        <div class="moon">
+          <canvas class="moon-air"></canvas>
+          <canvas class="moon-disc"></canvas>
+          <canvas class="moon-glow"></canvas>
+        </div>
+        <canvas class="sky"></canvas>
+      </div>
       <h1 class="title"><span class="lit">maybe you stay</span></h1>
-      <button class="enter" type="button"><span class="enter-word"><span class="lit">tap</span></span></button>
+      <button class="enter" type="button" aria-label="tap">
+        <span class="enter-word"><span class="lit">tap</span></span>
+        <span class="pull"><span class="pull-word lit">hold</span><span class="pull-line"><i class="pull-hint"></i><i class="pull-fill"></i></span></span>
+      </button>
+      <div class="tube-bleach" aria-hidden="true"></div>
+      <div class="tube-edge" aria-hidden="true"></div>
     </section>
 
-    <!-- Quiet night air after the tap. Holds the place until chapter 1 has its video. -->
-    <section class="night" data-scene="night" hidden></section>
+    <!-- Chapter 1. The room. Two takes of one clip dissolve into each other. -->
+    <section class="chapter room" data-chapter="room" hidden>
+      <div class="stage" aria-hidden="true">
+        <div class="graded">
+          <video class="take" src="./assets/video/stay.mp4" preload="metadata" muted playsinline disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+          <video class="take" src="./assets/video/stay.mp4" preload="none" muted playsinline disablepictureinpicture disableremoteplayback tabindex="-1"></video>
+        </div>
+      </div>
+    </section>
 
-    <!-- Chapters to come. Remove `hidden` and add a scene with the same name in app.js. -->
-    <section class="chapter" data-scene="room" hidden></section>
-    <section class="chapter" data-scene="remains" hidden></section>
-    <section class="chapter" data-scene="void" hidden></section>
-    <section class="chapter" data-scene="again" hidden></section>
+    <!-- Chapters 2 and 3 have no content yet: dark air, dust, the song. -->
+    <section class="chapter" data-chapter="remains" hidden></section>
+    <section class="chapter" data-chapter="void" hidden></section>
+
+    <!-- Chapter 4. Again? -->
+    <section class="chapter finale" data-chapter="again" hidden>
+      <div class="stage">
+        <div class="graded">
+          <img class="earth" src="./assets/images/end.jpg" width="3840" height="2160" loading="lazy" decoding="async" alt="Two people sit side by side on the Moon and look at the Earth.">
+        </div>
+        <div class="foreground" aria-hidden="true"></div>
+        <button class="again" type="button">again?<span class="sub" lang="ru">снова?</span></button>
+        <a class="home" href="https://ramka01.github.io">ramka01.github.io</a>
+      </div>
+    </section>
 
   </main>
 
-  <div class="print" aria-hidden="true"><div class="grain"></div></div>
+  <!-- Two black lids: the film opens through the torn line and closes at the end. -->
+  <div class="lid lid-top" aria-hidden="true" hidden></div>
+  <div class="lid lid-bottom" aria-hidden="true" hidden></div>
 
-  <noscript><style>.title, .enter-word { opacity: 1 }</style></noscript>
+  <!-- On top of everything: vignette, the line and the dust, film grain. -->
+  <div class="vignette" aria-hidden="true"></div>
+  <canvas class="fx" aria-hidden="true"></canvas>
+  <div class="print" aria-hidden="true"><div class="grain"></div></div>
+  <div class="more" aria-hidden="true"></div>
+
+  <div class="player" role="group" aria-label="Player" hidden>
+    <button class="key key-play" type="button" aria-label="Pause">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path class="when-playing" d="M7.5 5.2v9.6M12.5 5.2v9.6"/><path class="when-paused" d="M7.4 5l7.2 5-7.2 5z"/></svg>
+    </button>
+    <input class="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Song position">
+    <span class="clock" aria-hidden="true">0:00</span>
+    <button class="key key-mute" type="button" aria-label="Mute">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8.2v3.6h2.4L10 14.8V5.2L6.4 8.2z"/><path class="when-loud" d="M12.8 7.8c1.2 1.2 1.2 3.2 0 4.4M14.9 5.9c2.3 2.3 2.3 5.9 0 8.2"/><path class="when-muted" d="M13 8.2l3.6 3.6M16.6 8.2L13 11.8"/></svg>
+    </button>
+    <button class="key key-replay" type="button" aria-label="From the beginning">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.6 7.2A5.4 5.4 0 1 1 4.6 10"/><path d="M5.2 4.2v3.2h3.2"/></svg>
+    </button>
+  </div>
+
+  <audio class="song" src="./assets/audio/stay.mp3" preload="metadata" loop></audio>
+
+  <noscript><style>.title { opacity: 1 }</style></noscript>
 </body>
 </html>
