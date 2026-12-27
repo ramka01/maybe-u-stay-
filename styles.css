@@ -1,23 +1,45 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   НАСТРОЙКИ НА ГЛАЗ. Цвет, зерно, виньетка, финальный кадр.
+   Звук, тайминги, частицы и поведение видео: объект CONFIG в начале app.js.
+   ───────────────────────────────────────────────────────────────────────── */
 :root {
+  /* Холодный кино-грейдинг: видео главы 1 и финальный кадр */
+  --grade-sat: 0.6;             /* насыщенность: 1 как в файле, 0 чёрно-белое */
+  --grade-contrast: 0.95;       /* ниже 1 мягче, выше 1 жёстче */
+  --grade-brightness: 0.94;     /* общая яркость */
+  --grade-tint: #6f86a8;        /* цвет холодного сдвига */
+  --grade-tint-opacity: 0.36;   /* сила сдвига: 0 выключен */
+  --grade-lift: 0.7;            /* приподнятый чёрный: 0 глухой чёрный, 1 выцветшая плёнка */
+
+  /* Плёнка поверх всего */
+  --grain-opacity: 0.55;        /* сила зерна */
+  --grain-size: 1;              /* размер зерна: 1 как 35 мм, 1.8 как 16 мм */
+  --vignette-opacity: 0.75;     /* затемнение по краям кадра */
+
+  /* Финальный кадр */
+  --end-position: 50% 100%;     /* object-position картинки end.jpg */
+  --end-breath: 1.035;          /* до какого масштаба он медленно дышит */
+  --end-breath-time: 46s;       /* за сколько секунд */
+
+  /* Луна главы 0 */
+  --moon-size: max(92px, min(34vw, 27vh));
+  --moon-y: calc(var(--frame) * 0.4);
+
+
+  /* Палитра и шрифты */
   --night: #04060b;
-  --air: #0a101d;
   --quiet: #8a92a0;
   --silver: #d9dce0;
   /* --window: #e0a463;  the only warm light, chapter 3 only */
-
   --serif: "Cormorant Garamond", "Cormorant", Georgia, serif;
   --sans: "Inter", system-ui, sans-serif;
 
-  /* Height of the frame. app.js freezes it in px after the tap, so the Moon
-     does not jump when the iOS address bar folds away. */
-  --frame: 100vh;
-
-  --moon-size: max(92px, min(34vw, 25vh));
-  --moon-y: calc(var(--frame) * 0.41);
+  --frame: 100vh;   /* what is visible right now: chapter 0 */
+  --screen: 100vh;  /* the largest the frame can get: chapters under scroll */
 }
 
 @supports (height: 100dvh) {
-  :root { --frame: 100dvh; }
+  :root { --frame: 100dvh; --screen: 100lvh; }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -26,10 +48,13 @@ html {
   background: var(--night);
   color: var(--silver);
   overscroll-behavior: none;
+  scrollbar-width: none; /* a scrollbar would cut into the frame and shift it at the tear */
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
 }
+
+html::-webkit-scrollbar { display: none; }
 
 body {
   margin: 0;
@@ -47,25 +72,46 @@ html.is-locked,
 html.is-locked body {
   height: 100%;
   overflow: hidden;
+  touch-action: pinch-zoom;
 }
+
+/* Behind the folding night there is nothing at all. */
+html[data-state="CHARGING"],
+html[data-state="SILENCE_GAP"],
+html[data-state="SHATTER_IMPACT"] { background: #000; }
+
+html.is-idle, html.is-idle * { cursor: none; }
 
 [hidden] { display: none !important; }
 
 main { position: relative; z-index: 1; outline: none; }
 
+button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
 
-/* Night air, Moon */
 
-.film {
+/* Chapter 0: the night that folds like the picture of an old tube */
+
+.tube {
   position: fixed;
   inset: 0;
   overflow: hidden;
-  pointer-events: none;
-  contain: strict;
+  background: var(--night);
+  will-change: transform, opacity;
 }
 
-@supports (height: 100lvh) {
-  .film { bottom: auto; height: 100lvh; }
+.night {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
 }
 
 .sky {
@@ -73,16 +119,6 @@ main { position: relative; z-index: 1; outline: none; }
   inset: 0;
   width: 100%;
   height: 100%;
-}
-
-.haze {
-  position: absolute;
-  top: 0;
-  left: -20%;
-  width: 140%;
-  height: 100%;
-  opacity: 0;
-  will-change: transform, opacity;
 }
 
 .moon {
@@ -103,91 +139,500 @@ main { position: relative; z-index: 1; outline: none; }
   will-change: transform, opacity;
 }
 
-
-/* Film grain: one noise tile, moved in steps by app.js */
-
-.print {
-  position: fixed;
-  inset: 0;
-  z-index: 2;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.grain {
-  position: absolute;
-  inset: -140px;
-  background-repeat: repeat;
-  will-change: transform;
-}
-
-
-/* Chapter 0 */
-
-.opening {
-  position: relative;
-  height: var(--frame);
-}
-
 .title {
   position: absolute;
-  top: calc(var(--moon-y) + var(--moon-size) * 0.5 + clamp(38px, var(--frame) * 0.085, 84px));
+  top: calc(var(--moon-y) + var(--moon-size) * 0.5 + clamp(38px, var(--frame) * 0.085, 92px));
   left: calc(20px + env(safe-area-inset-left));
   right: calc(20px + env(safe-area-inset-right));
   margin: 0;
   text-align: center;
-  font: 300 clamp(1.875rem, 1.45rem + 1.7vw, 2.875rem) / 1.15 var(--serif);
+  font: 300 clamp(1.875rem, 1.4rem + 1.75vw, 3.25rem) / 1.15 var(--serif);
   letter-spacing: 0.012em;
   opacity: 0;
 }
 
-/* The whole frame listens; only the word is visible. */
+/* The whole frame listens; only a word and a line are visible. */
 .enter {
   position: absolute;
   inset: 0;
   width: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
+  height: 100%;
   color: var(--quiet);
   font: 300 0.875rem / 1 var(--sans);
   letter-spacing: 0.06em;
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-appearance: none;
-  appearance: none;
+  touch-action: pinch-zoom;
   outline: none;
 }
 
-.enter-word {
+.enter-word,
+.pull {
   position: absolute;
   left: 50%;
-  bottom: calc(clamp(28px, var(--frame) * 0.085, 80px) + env(safe-area-inset-bottom));
-  padding: 6px 2px;
   transform: translateX(-50%);
   opacity: 0;
 }
 
-.enter .lit { display: inline-block; transition: color 400ms ease; }
+.enter-word {
+  bottom: calc(clamp(28px, var(--frame) * 0.085, 84px) + env(safe-area-inset-bottom));
+  padding: 6px 2px;
+}
+
+/* `tap` turns into `hold`, and a thin line runs down from it out of the frame. */
+.pull {
+  bottom: 0;
+  height: calc(clamp(28px, var(--frame) * 0.085, 84px) + env(safe-area-inset-bottom) + 26px);
+  padding-top: 6px;
+  pointer-events: none;
+}
+
+.pull-word { display: block; }
+
+.pull-line {
+  position: absolute;
+  top: 34px;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  overflow: hidden;
+  background: rgb(217 220 224 / 0.16);
+}
+
+.pull-hint,
+.pull-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--silver);
+}
+
+.pull-hint {
+  height: 60%;
+  background: linear-gradient(transparent, var(--silver));
+  animation: pull 3.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.pull-fill {
+  transform: scaleY(0);
+  transform-origin: 50% 0;
+}
+
+@keyframes pull {
+  from { transform: translateY(-100%); }
+  70%, to { transform: translateY(170%); }
+}
+
+.lit { display: inline-block; transition: color 400ms ease; }
+
 .enter:focus-visible .lit {
   color: var(--silver);
   text-decoration: underline 1px;
   text-underline-offset: 8px;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .enter:hover .lit { color: var(--silver); }
+.tube-edge,
+.tube-bleach {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
 }
 
+/* The light gathers towards the middle; the edges of the picture sink into the black. */
+.tube-edge { background: linear-gradient(#000, rgb(0 0 0 / 0.55) 12%, transparent 34%, transparent 66%, rgb(0 0 0 / 0.55) 88%, #000); }
+.tube-bleach { background: radial-gradient(ellipse 72% 46% at 50% 50%, #f1f4f8, rgb(206 214 227 / 0.86) 34%, rgb(140 156 184 / 0.36) 68%, transparent); }
 
-/* After the tap */
 
-.night { height: calc(var(--frame) * 1.5); }
+/* Chapters */
+
+.haze {
+  position: fixed;
+  top: 0;
+  left: -20%;
+  width: 140%;
+  height: var(--screen);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
 
 .chapter {
   position: relative;
-  min-height: var(--frame);
+  height: var(--screen);
+}
+
+.room { height: calc(var(--screen) * 2); }
+.finale { height: calc(var(--screen) * 2.2); }
+
+.stage {
+  position: sticky;
+  top: 0;
+  height: var(--screen);
+  overflow: hidden;
+  isolation: isolate;
+  will-change: opacity;
+}
+
+.graded {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  filter: saturate(var(--grade-sat)) contrast(var(--grade-contrast)) brightness(var(--grade-brightness));
+}
+
+/* The cold shift, then the lifted black of old stock. */
+.stage::before,
+.stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.stage::before {
+  background: var(--grade-tint);
+  mix-blend-mode: color;
+  opacity: var(--grade-tint-opacity);
+}
+
+.stage::after {
+  background: #141c28;
+  mix-blend-mode: screen;
+  opacity: var(--grade-lift);
+}
+
+/* Two pixels larger than the frame: a scaled picture has soft dark edges. */
+.take,
+.earth {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  width: calc(100% + 4px);
+  height: calc(100% + 4px);
+  object-fit: cover;
+}
+
+
+/* Finale */
+
+.earth {
+  object-position: var(--end-position);
+  transform-origin: 50% 84%; /* the two of them stay where they are */
+  animation: breathe var(--end-breath-time) ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes breathe {
+  to { transform: scale(var(--end-breath)); }
+}
+
+/* The nearest rocks stay unlit, so the words have somewhere to be. */
+.foreground {
+  position: absolute;
+  inset: 82% 0 0;
+  z-index: 1;
+  background: linear-gradient(transparent, rgb(5 8 13 / 0.36) 22%, rgb(5 8 13 / 0.78) 50%, rgb(5 8 13 / 0.94));
+  pointer-events: none;
+}
+
+.again,
+.home {
+  position: absolute;
+  z-index: 2;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 2.2s ease, color 400ms ease, visibility 0s 2.2s;
+}
+
+.again {
+  left: 50%;
+  bottom: calc(var(--screen) * 0.045 + env(safe-area-inset-bottom));
+  padding: 4px 28px 6px;
+  transform: translateX(-50%);
+  font: 300 clamp(2rem, 1.5rem + 1.5vw, 2.875rem) / 1.1 var(--serif);
+  letter-spacing: 0.012em;
+}
+
+.again .sub {
+  display: block;
+  margin-top: 8px;
+  font: 300 0.875rem / 1.2 var(--sans);
+  letter-spacing: 0.02em;
+  color: var(--quiet);
+}
+
+.home {
+  right: calc(28px + env(safe-area-inset-right));
+  bottom: calc(24px + env(safe-area-inset-bottom));
+  padding: 6px 4px;
+  color: rgb(217 220 224 / 0.38);
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+}
+
+.finale.is-here .again,
+.finale.is-here .home {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.finale.is-here .home { transition-delay: 1.2s, 0s, 0s; }
+
+.again:focus-visible,
+.home:focus-visible {
+  outline: none;
+  color: var(--silver);
+  text-decoration: underline 1px;
+  text-underline-offset: 6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .enter:hover .lit,
+  .home:hover { color: var(--silver); }
+  .again:hover { color: #f7f8fa; }
+}
+
+
+/* The lids: solid to the middle of the frame, soft beyond it */
+
+.lid {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  height: 82vh;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.lid-top {
+  top: 0;
+  background: linear-gradient(to bottom, #000 62%, rgb(0 0 0 / 0.86) 70%, rgb(0 0 0 / 0.42) 84%, rgb(0 0 0 / 0.1) 95%, transparent);
+}
+
+.lid-bottom {
+  bottom: 0;
+  background: linear-gradient(to top, #000 62%, rgb(0 0 0 / 0.86) 70%, rgb(0 0 0 / 0.42) 84%, rgb(0 0 0 / 0.1) 95%, transparent);
+}
+
+
+/* Vignette, the line and the dust, grain */
+
+.vignette,
+.fx,
+.print {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.vignette {
+  background: radial-gradient(ellipse 74% 78% at 50% 48%, transparent 38%, rgb(1 2 5 / 0.34) 66%, rgb(1 2 5 / 0.92) 112%);
+  opacity: calc(var(--vignette-opacity) * var(--amount, 0));
+  will-change: opacity;
+}
+
+.fx {
+  width: 100%;
+  height: 100%;
+}
+
+.print { overflow: hidden; }
+
+.grain {
+  position: absolute;
+  inset: -140px;
+  background-size: calc(var(--grain-tile, 320px) * var(--grain-size));
+  opacity: calc(var(--grain-opacity) * var(--amount, 1));
+  will-change: transform, opacity;
+}
+
+/* The scrollbar is hidden, so after a while this line says there is more below. */
+.more {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 3;
+  width: 1px;
+  height: 30px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  background: rgb(217 220 224 / 0.16);
+  transition: opacity 1.8s ease;
+}
+
+.more::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent, var(--silver));
+  animation: pull 3.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.more.is-here { opacity: 1; }
+
+
+/* Player capsule: the only glass in the film */
+
+.player {
+  --rise: 6px;
+  position: fixed;
+  left: 50%;
+  bottom: calc(44px + env(safe-area-inset-bottom));
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  width: min(384px, 100vw - 40px);
+  height: 44px;
+  padding: 0 6px;
+  border-radius: 22px;
+  color: rgb(217 220 224 / 0.82);
+  background: rgb(62 75 100 / 0.24);
+  -webkit-backdrop-filter: blur(20px) saturate(0.85) brightness(0.86);
+  backdrop-filter: blur(20px) saturate(0.85) brightness(0.86);
+  transform: translate(-50%, var(--rise));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 500ms ease, transform 500ms cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+
+.player.is-awake {
+  --rise: 0px;
+  opacity: 1;
+  pointer-events: auto;
+  transition-duration: 220ms;
+}
+
+.key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  outline: none;
+  transition: color 150ms ease, transform 150ms ease;
+}
+
+.key:active { transform: scale(0.94); }
+.key:focus-visible { box-shadow: inset 0 0 0 1px rgb(217 220 224 / 0.6); }
+
+.key svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.15;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.key .when-paused { fill: currentColor; }
+.player.is-playing .when-paused,
+.player:not(.is-playing) .when-playing,
+.player.is-muted .when-loud,
+.player:not(.is-muted) .when-muted { display: none; }
+
+.seek {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  margin: 0 12px 0 8px;
+  background: linear-gradient(rgb(217 220 224 / 0.85) 0 0) 0 50% / calc(var(--played, 0) * 100%) 1px no-repeat,
+              linear-gradient(rgb(217 220 224 / 0.22) 0 0) 0 50% / 100% 1px no-repeat;
+  cursor: pointer;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.seek::-webkit-slider-runnable-track { height: 36px; background: none; }
+.seek::-moz-range-track { height: 36px; background: none; }
+
+.seek::-webkit-slider-thumb {
+  width: 9px;
+  height: 9px;
+  margin-top: 13.5px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--silver);
+  opacity: 0;
+  transition: opacity 150ms ease;
+  -webkit-appearance: none;
+}
+
+.seek::-moz-range-thumb {
+  width: 9px;
+  height: 9px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--silver);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.seek:active::-webkit-slider-thumb,
+.seek:focus-visible::-webkit-slider-thumb { opacity: 1; }
+.seek:active::-moz-range-thumb,
+.seek:focus-visible::-moz-range-thumb { opacity: 1; }
+
+.clock {
+  flex: none;
+  min-width: 2.6em;
+  margin-right: 6px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: rgb(217 220 224 / 0.62);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .key:hover { color: #f2f4f7; }
+  .seek:hover::-webkit-slider-thumb { opacity: 1; }
+  .seek:hover::-moz-range-thumb { opacity: 1; }
+}
+
+/* In the finale the bottom of the frame belongs to `again?`: the capsule steps aside. */
+@media (min-aspect-ratio: 4/5) {
+  .player.is-aside { top: 14px; bottom: auto; }
+}
+
+@media (min-aspect-ratio: 4/5) and (min-width: 700px) {
+  .player.is-aside {
+    top: auto;
+    bottom: calc(28px + env(safe-area-inset-bottom));
+    left: calc(28px + env(safe-area-inset-left));
+    width: min(340px, 50vw - 132px);
+    transform: translate(0, var(--rise));
+  }
+}
+
+
+/* Tall screens: both figures fit, the words go up into the dark */
+
+@media (max-aspect-ratio: 4/5) {
+  .earth {
+    top: 20%;
+    height: 80%;
+    object-position: 48.7% 100%;
+  }
+  .again { top: calc(var(--screen) * 0.13); bottom: auto; }
+  .home { right: auto; left: 50%; bottom: calc(8px + env(safe-area-inset-bottom)); transform: translateX(-50%); }
+}
+
+
+/* Calm version: nothing trembles, slides or breathes by itself */
+
+@media (prefers-reduced-motion: reduce) {
+  .pull-hint, .more::after, .earth { animation: none; }
+  .pull-hint, .more::after { transform: none; opacity: 0.4; }
+  .player { --rise: 0px; transition: opacity 200ms ease; }
+  .key:active { transform: none; }
 }
 
 
