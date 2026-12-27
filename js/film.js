@@ -6,7 +6,7 @@ function createFilm(takes, { loopMode, seam }) {
   let [now, next] = takes;
   let playing = false;
   let blend = 0;     // 0 only `now` is visible, 1 `next` has replaced it
-  let length = seam; // seconds of the current dissolve
+  let loop = 0;      // how many times the clip has started over
   let mixing = false;
   let shown = 0;     // a slow connection: the first frame comes up softly whenever it arrives
 
@@ -26,10 +26,8 @@ function createFilm(takes, { loopMode, seam }) {
     next.style.opacity = smooth(0, 1, blend);
   };
 
-  const dissolve = (seconds) => {
-    if (mixing) return;
+  const dissolve = () => {
     mixing = true;
-    length = Math.max(seconds, 0.05);
     load(next);
     next.currentTime = 0;
     if (playing) roll(next);
@@ -38,6 +36,7 @@ function createFilm(takes, { loopMode, seam }) {
   const swap = () => {
     [now, next] = [next, now];
     blend = 0;
+    loop++;
     mixing = false;
     next.pause();
     next.currentTime = 0;
@@ -53,18 +52,27 @@ function createFilm(takes, { loopMode, seam }) {
     const left = now.duration - now.currentTime; // NaN until the file is known
     if (loopMode === "crossfade-loop" && !mixing) {
       if (left < seam + 8) load(next);
-      if (left <= seam) dissolve(seam);
+      if (left <= seam) dissolve();
     }
     if (!mixing || next.readyState < 3) return; // not here yet: the last frame holds
-    blend = Math.min(1, blend + dt / length);
+    blend = Math.min(1, blend + dt / Math.max(seam, 0.05));
     next.style.opacity = smooth(0, 1, blend);
     if (blend === 1) swap();
+  };
+
+  // Slower or faster, the picture only: it is muted and the song knows nothing about it.
+  const pace = (rate) => {
+    if (playing && now.playbackRate !== rate) now.playbackRate = rate;
   };
 
   place();
 
   return {
     frame,
+    pace,
+    get take() { return now; },
+    get time() { return now.currentTime; },
+    get loop() { return loop; },
     prepare: () => load(now),
     play() {
       playing = true;
@@ -75,20 +83,20 @@ function createFilm(takes, { loopMode, seam }) {
     },
     pause() {
       playing = false;
-      takes.forEach((take) => take.pause());
-    },
-    // From the first frame again, through a short dissolve.
-    restart() {
-      if (mixing) swap();
-      dissolve(0.6);
+      for (const take of takes) {
+        take.pause();
+        take.playbackRate = 1; // whatever stops it, it never wakes up in slow motion
+      }
     },
     reset() {
       playing = false;
       mixing = false;
       blend = 0;
+      loop = 0;
       shown = 0;
       for (const take of takes) {
         take.pause();
+        take.playbackRate = 1;
         if (take.currentTime) take.currentTime = 0;
       }
       place();

@@ -1,15 +1,16 @@
-/* The capsule: the only glass in the film. Appears when the viewer moves, leaves when they rest. */
+/* The capsule: the only glass in the film. Appears when the viewer moves, leaves when they rest.
+   It starts and stops the music and hides the words. The song cannot be wound: the thread only
+   shows how much of it has gone by. */
 "use strict";
 
-function createPlayer(el, song, { hideAfter, isPlaying, isMuted, toggle, mute, jump, replay }) {
+function createPlayer(el, song, { hideAfter, isPlaying, isMuted, hasLyrics, toggle, mute, lyrics }) {
   const play = el.querySelector(".key-play");
   const sound = el.querySelector(".key-mute");
-  const again = el.querySelector(".key-replay");
-  const seek = el.querySelector(".seek");
+  const words = el.querySelector(".key-lyrics");
+  const thread = el.querySelector(".thread");
   const clock = el.querySelector(".clock");
 
   let resting = 0;
-  let scrubbing = false;
   let shown = "";
   let isAside = false;
   let moving = 0;
@@ -24,22 +25,24 @@ function createPlayer(el, song, { hideAfter, isPlaying, isMuted, toggle, mute, j
     el.classList.toggle("is-muted", isMuted());
     play.setAttribute("aria-label", isPlaying() ? "Pause" : "Play");
     sound.setAttribute("aria-label", isMuted() ? "Unmute" : "Mute");
+    words.hidden = !hasLyrics();
   };
 
   const tick = () => {
     const length = song.duration || 0;
-    if (!scrubbing) seek.value = length ? song.currentTime / length : 0;
-    const text = stamp(seek.value * length);
-    seek.style.setProperty("--played", seek.value);
+    const played = length ? song.currentTime / length : 0;
+    thread.style.setProperty("--played", played.toFixed(4));
+    const text = stamp(song.currentTime);
     if (text === shown) return;
     shown = text;
     clock.textContent = text;
-    seek.setAttribute("aria-valuetext", `${text} of ${stamp(length)}`);
+    thread.setAttribute("aria-valuenow", Math.round(played * 100));
+    thread.setAttribute("aria-valuetext", `${text} of ${stamp(length)}`);
   };
 
   const rest = () => {
-    // Stay while it is being used: a held slider or keyboard focus inside.
-    if (scrubbing || el.querySelector(":focus-visible")) {
+    // Stay while the keyboard is inside.
+    if (el.querySelector(":focus-visible")) {
       resting = setTimeout(rest, hideAfter);
       return;
     }
@@ -57,24 +60,17 @@ function createPlayer(el, song, { hideAfter, isPlaying, isMuted, toggle, mute, j
 
   play.addEventListener("click", toggle);
   sound.addEventListener("click", mute);
-  again.addEventListener("click", replay);
-
-  // While the hand is on the line only the picture of it moves; the song jumps on release.
-  seek.addEventListener("input", () => {
-    scrubbing = true;
-    tick();
-    wake();
-  });
-  seek.addEventListener("change", () => {
-    if (song.duration) jump(seek.value * song.duration);
-  });
-  song.addEventListener("seeked", () => { scrubbing = false; });
-  seek.addEventListener("pointercancel", () => { scrubbing = false; });
+  words.addEventListener("click", () => words.setAttribute("aria-pressed", lyrics()));
 
   for (const event of ["timeupdate", "seeked", "durationchange"]) song.addEventListener(event, tick);
   // A touch or a click anywhere brings the capsule back, like a move of the mouse.
   for (const event of ["pointermove", "pointerdown"]) addEventListener(event, wake, { passive: true });
   el.addEventListener("focusin", wake);
+
+  // Media keys and lock screens can wind a song too. Here they cannot.
+  for (const action of ["seekto", "seekbackward", "seekforward"]) {
+    try { navigator.mediaSession?.setActionHandler(action, () => {}); } catch { /* not known to this browser */ }
+  }
 
   // Goes out first and comes back in the other place, instead of jumping there.
   const aside = (value) => {

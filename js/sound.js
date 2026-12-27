@@ -1,10 +1,13 @@
-/* Everything you hear: the street, the riser, the silence, the drop, the song.
+/* Everything you hear: the street, the universe going out, the vacuum, the tear, the song.
 
-     street, riser, tear ── gate ─┐
-     drop ────────────────────────┼─ bus ── limiter ── master ── speakers
-     song ────────────────────────┘
+     street, drone ── hall ── vacuum filter ─┐
+     breath, strain ── hall ─────────────────┴─ gate ─┐
+     tear ── echoes, hall ────────────────────────────┤
+     sub (mono) ──────────────────────────────────────┼─ bus ── limiter ── master ── ceiling ── speakers
+     song ────────────────────────────────────────────┘
 
-   The gate belongs to one run of chapter 0. Closing it is what makes the silence absolute. */
+   The gate belongs to one run of chapter 0 and stands after both halls. Closing it cuts the
+   reverb too: that is what makes the vacuum absolute. */
 "use strict";
 
 function createSound(song, options) {
@@ -14,13 +17,15 @@ function createSound(song, options) {
   const MASTER = 0.88; // the limiter adds a little make-up gain of its own
   const STREET = 0.45; // so that ambientVolume 0.5 is a quiet night, well under the song
   const DECLICK = 0.006;
+  const OPEN = 20000;  // a low-pass that takes nothing away
 
   let ctx = null;
   let bus = null;
   let master = null;
-  let hall = null;
-  let night = null; // the street and the riser of the current run
+  let hall = null;      // the impulse of the dark hall
+  let night = null;     // the street and the dying universe of the current run
   let drop = null;
+  let songTone = null;
   let songLevel = null;
   let analyser = null;
   let muted = false;
@@ -111,50 +116,120 @@ function createSound(song, options) {
     return buffer;
   };
 
-  // Made up front, while the screen is still black, so the first tap costs nothing.
-  const noises = { white: noiseLoop(2, "white"), pink: noiseLoop(7, "pink"), brown: noiseLoop(9, "brown") };
-
-  // A long dark hall: high frequencies die first.
-  const hallImpulse = () => {
-    const rate = ctx.sampleRate;
-    const length = Math.floor(rate * 2.8);
+  // Air breathed in, not out: every gust swells out of nothing and breaks off, as if the
+  // tape ran backwards. Enough of them overlap for the whole breath to be even. Looped.
+  const inhaleLoop = () => {
+    const rate = 22050, length = rate * 5; // nothing in it reaches above 6 kHz
     const buffer = new AudioBuffer({ numberOfChannels: 2, length, sampleRate: rate });
     for (let c = 0; c < 2; c++) {
       const data = buffer.getChannelData(c);
-      let last = 0;
-      for (let i = 0; i < length; i++) {
-        const t = i / rate;
-        last += (Math.random() * 2 - 1 - last) * mix(0.5, 0.05, Math.min(1, t / 1.6));
-        data[i] = last * Math.exp(-t * 2.4) * Math.min(1, t / 0.012);
+      let power = 0;
+      for (let n = 0; n < 110; n++) {
+        const size = Math.floor(between(0.25, 0.8) * rate);
+        const from = Math.floor(Math.random() * length);
+        const swell = size * between(0.18, 0.3);
+        const centre = 260 * 2 ** between(0, 3.3);
+        const r = Math.exp((-Math.PI * centre * 0.5) / rate);
+        const a = 2 * r * Math.cos((2 * Math.PI * centre) / rate), b = r * r;
+        const even = Math.sqrt((3 * (1 - b) * ((1 + b) ** 2 - a * a)) / (1 + b)); // same loudness at any pitch
+        let y1 = 0, y2 = 0, level = between(0.5, 1) * Math.exp(-size / swell);
+        const grow = Math.exp(1 / swell);
+        for (let i = 0; i < size; i++) {
+          const y = (Math.random() * 2 - 1) * even + a * y1 - b * y2;
+          y2 = y1;
+          y1 = y;
+          level *= grow;
+          data[(from + i) % length] += y * level * Math.min(1, (size - i) / 300);
+        }
+      }
+      for (const v of data) power += v * v;
+      const even = 0.2 / Math.sqrt(power / length);
+      for (let i = 0; i < length; i++) data[i] *= even;
+    }
+    return buffer;
+  };
+
+  // A hull giving way. It sticks and slips: forty times a second at first, then slower and
+  // slower, like something heavy that has almost stopped moving. `grit` is that friction by
+  // itself, `plate` is the sheet of metal ringing under it at its own wrong intervals.
+  const PLATE = [143, 229, 311, 447, 613, 811, 1039, 1373, 1747, 2213, 2791, 3389];
+  const tornMetal = () => {
+    const rate = 22050, length = Math.floor(rate * 2.7);
+    const slips = new Float32Array(length);
+    for (let i = 0, level = 0, fall = 0, next = 0; i < length; i++) {
+      const t = i / length;
+      if (i >= next) {
+        level = mix(0.35, 1, Math.random() ** 1.5) * (1 - t) ** 0.8;
+        fall = Math.exp(-1 / (rate * between(0.003, 0.008) * mix(1, 2.2, t)));
+        next = i + rate * between(0.6, 1.4) * mix(0.024, 0.1, t ** 1.1);
+      }
+      level *= fall;
+      slips[i] = level * Math.min(1, (length - i) / 4000);
+    }
+    const blank = () => new AudioBuffer({ numberOfChannels: 2, length, sampleRate: rate });
+    const grit = blank(), plate = blank();
+    for (let c = 0; c < 2; c++) {
+      const rub = grit.getChannelData(c), ring = plate.getChannelData(c);
+      for (let i = 0; i < length; i++) rub[i] = (Math.random() * 2 - 1) * slips[i];
+      for (const hz of PLATE) {
+        const r = Math.exp(-6.91 / (rate * 0.8 * (200 / hz) ** 0.6)), b = r * r;
+        const weight = Math.sqrt(1 - b) * (520 / (hz + 380)) * between(0.7, 1.2);
+        const own = hz * between(0.98, 1.02);
+        let y1 = 0, y2 = 0, a = 0;
+        for (let i = 0; i < length; i++) {
+          if (i % 32 === 0) a = 2 * r * Math.cos((2 * Math.PI * own * mix(1.05, 0.8, (i / length) ** 0.7)) / rate);
+          const y = rub[i] * weight + a * y1 - b * y2;
+          y2 = y1;
+          y1 = y;
+          ring[i] += y;
+        }
+      }
+      let peak = 0;
+      for (const v of ring) peak = Math.max(peak, Math.abs(v));
+      for (let i = 0; i < length; i++) ring[i] *= 0.9 / peak;
+    }
+    return { grit, plate };
+  };
+
+  // Made up front, while the screen is still black, so nothing has to be computed on the way.
+  const noises = { white: noiseLoop(2, "white"), pink: noiseLoop(7, "pink"), brown: noiseLoop(9, "brown") };
+  const inhale = inhaleLoop();
+  const metal = tornMetal();
+
+  // A dark hall, a little over four seconds long. Pure noise, so nothing in it can ring like
+  // tin, and the lows outlive the highs.
+  const hallImpulse = () => {
+    const rate = ctx.sampleRate;
+    const length = Math.floor(rate * 4.3);
+    const buffer = new AudioBuffer({ numberOfChannels: 2, length, sampleRate: rate });
+    const pole = (hz) => 1 - Math.exp((-2 * Math.PI * hz) / rate);
+    const fade = (seconds) => Math.exp(-6.91 / (seconds * rate)); // to -60 dB
+    const kRoof = pole(5200), kMid = pole(1900), kLow = pole(240), kFloor = pole(60);
+    const dLow = fade(4.6), dMid = fade(3.9), dHigh = fade(1.4);
+    for (let c = 0; c < 2; c++) {
+      const data = buffer.getChannelData(c);
+      let roof = 0, mid = 0, low = 0, floor = 0, eLow = 2.6, eMid = 1, eHigh = 0.45;
+      const first = Math.floor(rate * (0.018 + c * 0.005));
+      for (let i = first; i < length; i++) {
+        roof += (Math.random() * 2 - 1 - roof) * kRoof;
+        mid += (roof - mid) * kMid;
+        low += (mid - low) * kLow;
+        floor += (low - floor) * kFloor;
+        const t = (i - first) / rate;
+        const wash = (1 - Math.exp(-t / 0.04)) * Math.min(1, (length - i) / (rate * 0.4));
+        data[i] = wash * ((low - floor) * eLow + (mid - low) * eMid + (roof - mid) * eHigh);
+        eLow *= dLow;
+        eMid *= dMid;
+        eHigh *= dHigh;
       }
     }
     return buffer;
   };
 
-  // Film pulled through a broken gate: grit in short uneven bursts, and the shape of those bursts.
-  const tornFilm = () => {
-    const rate = ctx.sampleRate;
-    const length = Math.floor(rate * 1.3);
-    const make = () => new AudioBuffer({ numberOfChannels: 1, length, sampleRate: rate });
-    const grit = make(), edge = make();
-    const g = grit.getChannelData(0), e = edge.getChannelData(0);
-    let level = 0, fall = 0, next = 0;
-    for (let i = 0; i < length; i++) {
-      if (i >= next) {
-        level = 0.25 + 0.75 * Math.random() ** 2;
-        fall = Math.exp(-1 / (rate * between(0.0025, 0.009)));
-        next = i + rate * between(0.008, 0.028);
-      }
-      level *= fall;
-      const seam = Math.min(1, i / (rate * 0.01), (length - i) / (rate * 0.01));
-      e[i] = level * seam;
-      g[i] = (Math.random() * 2 - 1) * level * seam;
-    }
-    return { grit, edge };
-  };
-
-  // Soft saturation: gives the sub a few harmonics that small speakers can play.
-  const warmth = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh(((i - 512) / 512) * 1.7) / Math.tanh(1.7));
+  // Soft saturation. On the sub it makes the harmonics that small speakers can play,
+  // on the metal it glues the layers into one thing that breaks.
+  const drive = (amount) =>
+    Float32Array.from({ length: 1025 }, (_, i) => Math.tanh(((i - 512) / 512) * amount) / Math.tanh(amount));
 
 
   /* ----------------------------------------------------------------- unlock */
@@ -188,7 +263,15 @@ function createSound(song, options) {
   };
 
   const build = () => {
-    master = gain(MASTER, ctx.destination);
+    // The last safeguard: nothing in here touches a normal signal, but whatever the volumes
+    // in CONFIG are turned to, the output cannot clip.
+    const ceiling = Float32Array.from({ length: 4097 }, (_, i) => {
+      const v = (i - 2048) / 1024, over = Math.abs(v) - 0.8;
+      return over <= 0 ? v : Math.sign(v) * (0.8 + 0.12 * Math.tanh(over / 0.12));
+    });
+    const top = new WaveShaperNode(ctx, { curve: ceiling });
+    top.connect(ctx.destination);
+    master = gain(MASTER, gain(0.5, top)); // the curve above covers twice the full scale
     const limiter = new DynamicsCompressorNode(ctx, {
       threshold: options.masterLimiterThreshold, knee: 6, ratio: 12, attack: 0.003, release: 0.15,
     });
@@ -200,7 +283,9 @@ function createSound(song, options) {
     if (canRoute) {
       const source = new MediaElementAudioSourceNode(ctx, { mediaElement: song });
       songLevel = gain(0, bus);
-      source.connect(songLevel);
+      // The filter exists only if the kiss is allowed to touch the song.
+      songTone = options.kissScene.audioPulse ? filter("lowpass", OPEN, 0.5, songLevel) : null;
+      source.connect(songTone || songLevel);
 
       // Only 40-120 Hz reaches the analyser, before volume and mute.
       analyser = new AnalyserNode(ctx, { fftSize: 512 });
@@ -228,20 +313,26 @@ function createSound(song, options) {
 
     run.dip = 0;
     run.gate = gain(1, bus);
-    run.level = gain(0, run.gate);
+
+    // The cosmos: everything far away, its hall included, is heard through one filter
+    // that stays open all night and shuts as the light goes.
+    run.fade = gain(1, run.gate);
+    run.vacuum = [filter("lowpass", OPEN, 0.6, run.fade)];
+    run.vacuum.push(filter("lowpass", OPEN, 0.6, run.vacuum[0]));
+    run.hall = new ConvolverNode(ctx, { buffer: hall });
+    run.hall.connect(gain(options.reverbMix * 1.5, run.vacuum[1]));
+    // A second hall for the breath: it is drawn in while the first one goes silent.
+    run.throat = new ConvolverNode(ctx, { buffer: hall });
+    run.throat.connect(gain(options.reverbMix * 1.5, run.gate));
+
+    run.level = gain(0);
     run.level.gain.setValueAtTime(0, ctx.currentTime);
     run.level.gain.linearRampToValueAtTime(options.ambientVolume * STREET, ctx.currentTime + fadeSeconds);
-
-    // Dry in front of you, wet far away: the charge moves the wind from one to the other.
-    run.breeze = gain(1);
-    run.dry = gain(1, run.level);
-    run.wet = gain(0.12, run.level);
-    const far = new ConvolverNode(ctx, { buffer: hall });
-    run.breeze.connect(run.dry);
-    run.breeze.connect(far).connect(run.wet);
+    run.level.connect(run.vacuum[1]);
+    run.far = gain(0.2, run.hall);
+    run.level.connect(run.far);
+    run.breeze = gain(1, run.level);
     run.tone = filter("lowpass", 9000, 0.4, run.breeze);
-    run.far = new ConvolverNode(ctx, { buffer: hall });
-    run.far.connect(gain(0.5, run.gate));
 
     const bytes = await Promise.race([streetFile, new Promise((done) => setTimeout(done, 600, null))]);
     if (bytes && !street) street = await ctx.decodeAudioData(bytes.slice(0)).catch(() => null);
@@ -308,7 +399,7 @@ function createSound(song, options) {
       const at = ctx.currentTime + 0.05;
       const [tone, side] = [[554.37, 739.99, 932.33][Math.floor(Math.random() * 3)], between(-0.7, 0.7)];
       const swell = between(2.2, 3.4), fall = between(3.5, 5);
-      const level = gain(0, stereo(side, run.far));
+      const level = gain(0, stereo(side, run.hall));
       level.gain.setValueAtTime(0, at);
       level.gain.linearRampToValueAtTime(options.ambientVolume * between(0.18, 0.3), at + swell);
       level.gain.linearRampToValueAtTime(0, at + swell + fall);
@@ -329,102 +420,106 @@ function createSound(song, options) {
   };
 
 
-  /* ------------------------------------------------------------------ riser */
+  /* ------------------------------------------------ the universe going out */
 
-  // Shepard tone: five voices an octave apart climb together, quiet at both ends of
-  // the range, so the ear hears an endless rise that never becomes shrill.
-  const VOICES = 5;
-  const FLOOR = 61.735;    // B1
-  const TURN = 2.5;        // octaves per charge: ends on E#, the note that leans into the song
+  // Open fifths over the hum of the city. The chord starts on G# and sinks by a tone while
+  // the light goes: it ends on F#, where the song begins.
+  const CHORD = [[51.91, 0.34], [77.78, 0.26], [116.54, 0.18], [207.65, 0.09], [311.13, 0.04]];
+  // Strings pulled tight, heard only in the last instant.
+  const CLUSTER = [[233.08, -0.8], [246.94, 0.7], [349.23, -0.5], [369.99, 0.4], [523.25, -0.2], [554.37, 0.2]];
 
-  const openRiser = (run) => {
-    const riser = cast(() => riser.out.disconnect());
-    riser.out = gain(1, run.gate);
-    riser.out.connect(run.far);
-    riser.tone = filter("lowpass", 500, 0.6, riser.out);
-
-    riser.voices = Array.from({ length: VOICES }, (_, i) => {
-      const bell = gain(0, stereo((i - 2) * 0.24, riser.tone));
-      const main = riser.play(new OscillatorNode(ctx, { type: i % 2 ? "sine" : "triangle", frequency: FLOOR }));
-      const twin = riser.play(new OscillatorNode(ctx, { type: "sine", frequency: FLOOR, detune: 9 }));
-      main.connect(bell);
-      twin.connect(gain(0.5, bell));
-      return { bell, tones: [main, twin], place: i / VOICES };
+  const openFall = (run) => {
+    const fall = cast(() => {
+      fall.far.disconnect();
+      fall.near.disconnect();
     });
 
-    const loop = (buffer, to) => {
-      const node = riser.play(new AudioBufferSourceNode(ctx, { buffer, loop: true }), riser.startsAt);
-      node.connect(to);
-      return node;
-    };
-    riser.startsAt = ctx.currentTime + 0.01;
+    // The drone: wide, out of tune with itself, somewhere behind the sky.
+    fall.far = gain(1);
+    fall.far.connect(gain(1 - options.reverbMix * 0.5, run.vacuum[1]));
+    fall.far.connect(run.hall);
+    fall.sink = fall.play(new ConstantSourceNode(ctx, { offset: 0 })); // cents, for the whole chord
+    fall.lid = filter("lowpass", 160, 0.5, fall.far);
+    fall.hum = gain(0, fall.lid);
+    CHORD.forEach(([frequency, amount], i) => {
+      const note = gain(amount, fall.hum);
+      fall.play(new OscillatorNode(ctx, { frequency: 0.07 + i * 0.023 })).connect(gain(amount * 0.3)).connect(note.gain);
+      for (const [type, side, detune, share] of [["sawtooth", -0.9, -8 - i, 0.5], ["sawtooth", 0.9, 7 + i, 0.5], ["sine", 0, 0, 0.7]]) {
+        const tone = fall.play(new OscillatorNode(ctx, { type, frequency, detune }));
+        fall.sink.connect(tone.detune);
+        tone.connect(gain(share, side ? stereo(side, note) : note));
+      }
+    });
 
-    // The air being drawn in.
-    riser.sweepLevel = gain(0, riser.out);
-    riser.sweep = filter("bandpass", 250, 1.3, riser.sweepLevel);
-    loop(noises.white, riser.sweep);
+    // The breath: starts all around, ends in one point.
+    fall.near = gain(1);
+    fall.near.connect(gain(1 - options.reverbMix * 0.5, run.gate));
+    fall.near.connect(run.throat);
+    fall.breath = gain(0, fall.near);
+    fall.air = filter("lowpass", 380, 0.7, fall.breath);
+    const ears = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
+    fall.ears = [-1, 1].map((side, i) => {
+      const ear = stereo(side, fall.air);
+      ears.connect(ear, i);
+      return ear;
+    });
+    fall.play(new AudioBufferSourceNode(ctx, { buffer: inhale, loop: true }), 0, Math.random() * 4).connect(ears);
 
-    // The film tearing: gritty resonances and a careful FM squeal, both under one low ceiling.
-    const film = tornFilm();
-    riser.tearLevel = gain(0, riser.out);
-    const round = filter("lowpass", 5200, 0.5, riser.tearLevel);
-    const grit = loop(film.grit, filter("bandpass", 2700, 3, gain(1.1, round)));
-    grit.connect(filter("bandpass", 1650, 6, gain(0.8, round)));
-    const chirp = gain(0, filter("bandpass", 2500, 1.2, gain(0.22, round)));
-    const edge = loop(film.edge, chirp.gain);
-    riser.squeal = riser.play(new OscillatorNode(ctx, { frequency: 1700 }));
-    riser.squeal.connect(chirp);
-    riser.play(new OscillatorNode(ctx, { frequency: 487 })).connect(gain(620)).connect(riser.squeal.frequency);
-    riser.reel = [grit, edge];
-    return riser;
+    // The last light.
+    fall.strain = gain(0, fall.near);
+    fall.edge = filter("lowpass", 1300, 0.8, fall.strain);
+    fall.pull = fall.play(new ConstantSourceNode(ctx, { offset: 0 }));
+    const tremble = gain(0.7, fall.edge);
+    fall.play(new OscillatorNode(ctx, { type: "triangle", frequency: 13 })).connect(gain(0.3)).connect(tremble.gain);
+    for (const [frequency, side] of CLUSTER) {
+      const string = fall.play(new OscillatorNode(ctx, { type: "sawtooth", frequency, detune: between(-6, 6) }));
+      fall.pull.connect(string.detune);
+      string.connect(gain(0.13, stereo(side, tremble)));
+    }
+    return fall;
   };
 
-  // p follows the hand: 0 is the open street, 1 is the line.
+  // p follows the hand: 0 is the open street, 1 is the line. Everything here is a function
+  // of p, so letting go plays it all back the other way.
   const charge = (position) => {
     if (!night) return;
     const p = clamp(position);
-    if (!night.riser) {
+    if (!night.fall) {
       if (p < 0.001) return;
-      night.riser = openRiser(night);
+      night.fall = openFall(night);
     }
-    const riser = night.riser;
-    const now = ctx.currentTime;
-    const loud = options.riserVolume;
+    const { fall } = night;
+    const loud = options.droneVolume;
 
-    riser.voices.forEach((voice, i) => {
-      const place = ((i + p * TURN) % VOICES) / VOICES;
-      const frequency = FLOOR * 2 ** (place * VOICES);
-      const wrapped = Math.abs(place - voice.place) > 0.5;
-      for (const tone of voice.tones) {
-        // At either end of the range the voice is silent: that is where it jumps.
-        if (wrapped) tone.frequency.setValueAtTime(frequency, now);
-        tone.frequency.setTargetAtTime(frequency, now, 0.025);
-      }
-      glide(voice.bell.gain, Math.sin(Math.PI * place) ** 2 * 0.34 * loud * p ** 0.75);
-      voice.place = place;
-    });
-    glide(riser.tone.frequency, 500 * 6 ** p);
+    // The sky swells once, as if it had noticed you.
+    const swell = smooth(0, 0.3, p);
+    glide(fall.hum.gain, loud * 0.42 * swell, 0.05);
+    glide(fall.lid.frequency, 160 * (1000 / 160) ** swell, 0.05);
+    glide(fall.sink.offset, -200 * p ** 2.2, 0.05);
 
-    glide(riser.sweep.frequency, 250 * (3800 / 250) ** p);
-    glide(riser.sweepLevel.gain, loud * 0.95 * p ** 1.5);
+    // Then the air is let out of it: street, sky and their echo sink into the dark together.
+    const out = smooth(0.12, 0.96, p);
+    const shut = OPEN * (options.vacuumFilterCutoff / OPEN) ** (out ** 0.62);
+    for (const wall of night.vacuum) glide(wall.frequency, shut, 0.03);
+    glide(night.fade.gain, mix(1, 0.07, out ** 1.3), 0.04);
 
-    const tear = clamp((p - 0.85) / 0.15);
-    glide(riser.tearLevel.gain, loud * 2.2 * tear ** 1.2, 0.015);
-    glide(riser.squeal.frequency, mix(1700, 3100, tear), 0.02);
-    for (const node of riser.reel) glide(node.playbackRate, mix(0.8, 1.6, tear));
+    // And everything is breathed in.
+    glide(fall.breath.gain, loud * 1.3 * Math.exp(3.5 * (p - 1)) * smooth(0, 0.15, p), 0.02);
+    glide(fall.air.frequency, 380 * (5200 / 380) ** (p ** 1.4));
+    fall.ears.forEach((ear, i) => glide(ear.pan, (i ? 1 : -1) * (1 - p * p)));
 
-    // The street narrows and sinks into the distance.
-    glide(night.tone.frequency, 9000 * (150 / 9000) ** (p ** 0.8), 0.04);
-    glide(night.dry.gain, 1 - 0.75 * p, 0.05);
-    glide(night.wet.gain, mix(0.12, 0.6, p), 0.05);
+    const last = clamp((p - 0.85) / 0.15);
+    glide(fall.strain.gain, loud * 0.75 * last ** 1.5, 0.01);
+    glide(fall.edge.frequency, mix(1300, 4200, last), 0.02);
+    glide(fall.pull.offset, 170 * last, 0.02);
   };
 
   // The hand let go and everything has come back.
   const discharge = () => {
-    if (!night?.riser) return;
+    if (!night?.fall) return;
     charge(0);
-    night.riser.stop(ctx.currentTime + 0.4);
-    night.riser = null;
+    night.fall.stop(ctx.currentTime + 0.4);
+    night.fall = null;
   };
 
 
@@ -438,7 +533,7 @@ function createSound(song, options) {
     clearTimeout(run.timer);
     run.gate.gain.setValueAtTime(1, at);
     run.gate.gain.linearRampToValueAtTime(0, at + cut);
-    run.riser?.stop(at + cut + 0.05);
+    run.fall?.stop(at + cut + 0.05);
     if (run.live.size) run.stop(at + cut + 0.05); else run.gate.disconnect();
   };
 
@@ -458,7 +553,15 @@ function createSound(song, options) {
       if (drop === hit) drop = null;
     });
     drop = hit;
-    hit.out = gain(options.impactVolume, bus);
+    // Everything that breaks here breaks together: one soft saturation packs the boom and the
+    // metal into a single blow, so the limiter has nothing left to pump on.
+    const glue = new WaveShaperNode(ctx, { curve: drive(2.6) });
+    glue.connect(gain(0.8, bus));
+    hit.out = gain(0.5, glue);
+    // A hall of its own: no tail of an earlier night can leak into the vacuum.
+    const room = new ConvolverNode(ctx, { buffer: hall });
+    room.connect(gain(options.reverbMix * 1.9, hit.out));
+    hit.play(new ConstantSourceNode(ctx, { offset: 0 }), at).stop(at + 8); // keeps the hall open until it is empty
 
     const tone = (type, from, to, seconds, points, target) => {
       const osc = new OscillatorNode(ctx, { type, frequency: from });
@@ -468,42 +571,95 @@ function createSound(song, options) {
       shape(level.gain, at, points);
       hit.play(osc, at).connect(level);
       osc.stop(at + points[points.length - 1][0] + 0.05);
+      return osc;
     };
-    const air = (buffer, to, points, target) => {
+    const air = (buffer, to, points, target, from = Math.random() * 2) => {
       const level = gain(0, target);
       shape(level.gain, at, points);
-      const node = hit.play(new AudioBufferSourceNode(ctx, { buffer, loop: true }), at, Math.random() * 2);
+      const node = hit.play(new AudioBufferSourceNode(ctx, { buffer, loop: true }), at, from);
       node.connect(to).connect(level);
       node.stop(at + points[points.length - 1][0] + 0.05);
+      return node;
+    };
+    const slide = (param, points) => {
+      param.setValueAtTime(points[0][1], at);
+      for (const [t, v] of points.slice(1)) param.exponentialRampToValueAtTime(v, at + t);
     };
 
-    // The fall itself, and its second harmonic 10 dB under it for speakers without a sub.
-    const warm = new WaveShaperNode(ctx, { curve: warmth, oversample: "2x" });
-    warm.connect(filter("lowpass", 1400, 0.5, gain(0.86, hit.out)));
-    tone("sine", 115, 32, 1.4, [[0, 0], [0.005, 0.8], [0.45, 0.66], [2.7, 0]], warm);
-    tone("triangle", 230, 64, 1.4, [[0, 0], [0.006, 0.253], [0.4, 0.18], [1.9, 0]], warm);
+    /* The ground. Mono, dead centre. Its second harmonic lies 10 dB under it and the
+       saturation adds more, so a laptop without any bass still gets hit. */
+    const ground = gain(options.impactVolume * 0.85, hit.out);
+    const warm = new WaveShaperNode(ctx, { curve: drive(2.6), oversample: "2x" });
+    warm.connect(filter("lowpass", 1100, 0.5, ground));
+    tone("sine", 130, 24, 2.2, [[0, 0], [0.004, 0.9], [0.55, 0.62], [1.2, 0.36], [2.2, 0.12], [3.4, 0]], warm);
+    tone("triangle", 260, 48, 2.2, [[0, 0], [0.005, 0.3], [0.6, 0.24], [1.4, 0.12], [2.7, 0]], warm);
+    tone("sine", 210, 47, 0.12, [[0, 0], [0.002, 1], [0.07, 0.6], [0.24, 0]], warm);
 
-    // A dull knock on the attack, gone in sixty milliseconds.
-    const knock = filter("lowpass", 1200, 0.6);
-    knock.frequency.setValueAtTime(1200, at);
-    knock.frequency.exponentialRampToValueAtTime(170, at + 0.06);
-    air(noises.white, knock, [[0, 0], [0.0015, 1.5], [0.065, 0]], hit.out);
-    tone("sine", 180, 62, 0.05, [[0, 0], [0.002, 0.5], [0.085, 0]], hit.out);
+    // The blow itself: a dull crack, gone in seventy milliseconds.
+    const crack = filter("lowpass", 3200, 0.6);
+    slide(crack.frequency, [[0, 3200], [0.07, 200]]);
+    const blow = gain(1, ground);
+    blow.connect(gain(0.5, room));
+    air(noises.white, crack, [[0, 0], [0.0012, 1.9], [0.075, 0]], blow);
 
-    // The room answers.
-    const space = new ConvolverNode(ctx, { buffer: hall });
-    space.connect(gain(0.9, hit.out));
-    const pressure = filter("lowpass", 420, 0.5);
-    pressure.frequency.setValueAtTime(420, at);
-    pressure.frequency.exponentialRampToValueAtTime(70, at + 2.2);
-    air(noises.brown, pressure, [[0, 0], [0.03, 0.75], [2.6, 0]], space);
+    // And the ground goes on shaking.
+    const quake = filter("lowpass", 130, 0.7);
+    slide(quake.frequency, [[0, 130], [3.2, 45]]);
+    const shiver = gain(0.75, ground);
+    hit.play(new OscillatorNode(ctx, { frequency: 6.7 }), at).connect(gain(0.25)).connect(shiver.gain);
+    air(noises.brown, quake, [[0, 0], [0.06, 0.8], [1.2, 0.34], [3.2, 0]], shiver);
 
-    // Dust flying to both sides, barely there.
-    for (const side of [-1, 1]) {
-      const pan = stereo(side * 0.1, hit.out);
-      pan.pan.setValueAtTime(side * 0.1, at);
-      pan.pan.linearRampToValueAtTime(side * 0.9, at + 0.5);
-      air(noises.white, filter("bandpass", 4600, 0.7), [[0, 0], [0.02, 0.05], [1.2, 0]], pan);
+    /* The tear. Three layers of one breaking hull under one dark roof: nothing above 6 kHz. */
+    const split = gain(options.scrapeVolume * 1.3);
+    split.connect(gain(1 - options.reverbMix * 0.35, hit.out));
+    split.connect(gain(0.9, room));
+    const roof = filter("lowpass", 5200, 0.5, filter("lowpass", 6400, 0.6, split));
+    const crush = new WaveShaperNode(ctx, { curve: drive(2), oversample: "2x" });
+    crush.connect(filter("highpass", 120, 0.6, gain(0.62, roof)));
+
+    // The sheet, sagging as it goes.
+    const sheet = air(metal.plate, gain(1), [[0, 0], [0.003, 0.6], [0.2, 0.85], [0.6, 0.42], [2.4, 0]], crush, 0);
+    slide(sheet.playbackRate, [[0, 1.08], [2.4, 0.78]]);
+
+    // The screech: two narrow resonances over the bare friction, shaken too fast to follow
+    // and falling. Kept out of the saturation, which would iron the slips flat.
+    const bare = new WaveShaperNode(ctx, { curve: drive(1.6), oversample: "2x" });
+    const thin = filter("lowpass", 5600, 0.5, gain(options.scrapeVolume * 0.8, hit.out));
+    bare.connect(thin);
+    thin.connect(gain(options.scrapeVolume * 0.2, room)); // mostly dry: a hall would fill the gaps
+    for (const [path, shake, depth, amount, q] of [
+      [[[0, 2500], [0.12, 1900], [0.4, 2300], [1.7, 760]], 47, 420, 5.2, 4],
+      [[[0, 1250], [0.2, 1500], [1.9, 380]], 31, 230, 5.4, 3.4],
+    ]) {
+      const edge = filter("bandpass", path[0][1], q);
+      slide(edge.frequency, path);
+      hit.play(new OscillatorNode(ctx, { type: "triangle", frequency: shake }), at).connect(gain(depth)).connect(edge.frequency);
+      const rasp = air(metal.grit, edge, [[0, 0], [0.004, amount * 0.6], [0.18, amount], [0.5, amount * 0.7], [2.2, 0]], bare, 0);
+      slide(rasp.playbackRate, [[0, 1.1], [2.2, 0.85]]);
+    }
+
+    // Its body: five beams of steel, each bent by a partner it is not in tune with.
+    for (const [frequency, ratio, bite, side, amount] of [
+      [87, 1.414, 7, 0, 0.3], [131, 2.236, 6, -0.55, 0.24], [197, 1.732, 5.5, 0.6, 0.2],
+      [293, 2.76, 4, -0.9, 0.13], [431, 3.3, 3, 0.9, 0.085],
+    ]) {
+      const bend = 2 ** (between(-14, 14) / 1200);
+      const beam = tone("sine", frequency * bend * 1.1, frequency * bend * 0.74, 2.3,
+        [[0, 0], [0.003, amount], [0.3, amount * 0.6], [2.5, 0]], stereo(side, crush));
+      const partner = hit.play(new OscillatorNode(ctx, { frequency: frequency * ratio }), at);
+      slide(partner.frequency, [[0, frequency * ratio * 1.1], [2.3, frequency * ratio * 0.7]]);
+      const teeth = gain(0, beam.frequency);
+      slide(teeth.gain, [[0, frequency * ratio * bite], [0.5, frequency * ratio * bite * 0.4], [2.3, frequency * 0.2]]);
+      partner.connect(teeth);
+    }
+    for (const node of hit.live) if (node instanceof OscillatorNode) node.stop(at + 3.7); // the shakers too
+
+    // The crack runs away in both directions.
+    for (const [delay, side, tint, amount] of [[0.31, -0.85, 1900, 0.46], [0.53, 0.85, 1300, 0.32], [0.88, -0.6, 850, 0.22]]) {
+      const back = new DelayNode(ctx, { delayTime: delay, maxDelayTime: 1 });
+      const heard = gain(amount, stereo(side, hit.out));
+      heard.connect(gain(0.8, room));
+      split.connect(back).connect(filter("lowpass", tint, 0.5, heard));
     }
   };
 
@@ -556,18 +712,15 @@ function createSound(song, options) {
     songTimer = setTimeout(() => song.pause(), fadeSeconds * 1000 + 20);
   };
 
-  // A jump inside the song goes through a short breath, so nothing clicks.
-  const seekSong = (time) => {
-    if (!wanted) {
-      song.currentTime = time;
-      return;
-    }
-    songTo(0, 0.06);
-    clearTimeout(songTimer);
-    songTimer = setTimeout(() => {
-      song.currentTime = time;
-      songTo(options.musicVolume, 0.25, 0.05);
-    }, 80);
+  // The kiss: the world goes dull for a moment and comes back. The song itself never stops.
+  const pulse = () => {
+    if (!songTone || !wanted) return;
+    const now = ctx.currentTime;
+    songTone.frequency.cancelScheduledValues(now);
+    songTone.frequency.setValueAtTime(OPEN, now);
+    songTone.frequency.exponentialRampToValueAtTime(460, now + 0.2);
+    songTone.frequency.setValueAtTime(460, now + 0.45);
+    songTone.frequency.exponentialRampToValueAtTime(OPEN, now + 0.85);
   };
 
   const mute = (value) => {
@@ -581,7 +734,7 @@ function createSound(song, options) {
 
   const wave = new Float32Array(512);
   let ceiling = 0.06;
-  let pulse = 0;
+  let beat = 0;
 
   // 0..1, quick to rise and slow to fall. Loud and quiet passages breathe alike, because
   // the level is read against the loudest bass of the last half a minute.
@@ -599,8 +752,8 @@ function createSound(song, options) {
         level = 0.25 + 0.15 * Math.sin(time * 1.3); // cannot listen: just breathe
       }
     }
-    pulse += (level - pulse) * ease(dt, level > pulse ? 0.035 : 0.42);
-    return pulse;
+    beat += (level - beat) * ease(dt, level > beat ? 0.035 : 0.42);
+    return beat;
   };
 
 
@@ -635,7 +788,7 @@ function createSound(song, options) {
 
   return {
     unlock, resume, openStreet, breeze, charge, discharge, silenceThenDrop, cancelDrop,
-    playSong, pauseSong, seekSong, mute, bass, hush, wake, reset,
+    playSong, pauseSong, pulse, mute, bass, hush, wake, reset,
     get muted() { return muted; },
   };
 }
