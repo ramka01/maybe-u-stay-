@@ -1,0 +1,198 @@
+:root {
+  --night: #04060b;
+  --air: #0a101d;
+  --quiet: #8a92a0;
+  --silver: #d9dce0;
+  /* --window: #e0a463;  the only warm light, chapter 3 only */
+
+  --serif: "Cormorant Garamond", "Cormorant", Georgia, serif;
+  --sans: "Inter", system-ui, sans-serif;
+
+  /* Height of the frame. app.js freezes it in px after the tap, so the Moon
+     does not jump when the iOS address bar folds away. */
+  --frame: 100vh;
+
+  --moon-size: max(92px, min(34vw, 25vh));
+  --moon-y: calc(var(--frame) * 0.41);
+}
+
+@supports (height: 100dvh) {
+  :root { --frame: 100dvh; }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  background: var(--night);
+  color: var(--silver);
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  overflow-x: clip;
+  font-family: var(--sans);
+  font-weight: 300;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html.is-locked,
+html.is-locked body {
+  height: 100%;
+  overflow: hidden;
+}
+
+[hidden] { display: none !important; }
+
+main { position: relative; z-index: 1; outline: none; }
+
+
+/* Night air, Moon */
+
+.film {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+@supports (height: 100lvh) {
+  .film { bottom: auto; height: 100lvh; }
+}
+
+.sky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.haze {
+  position: absolute;
+  top: 0;
+  left: -20%;
+  width: 140%;
+  height: 100%;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.moon {
+  position: absolute;
+  left: 50%;
+  top: var(--moon-y);
+  width: var(--moon-size);
+  height: var(--moon-size);
+  margin: calc(var(--moon-size) / -2) 0 0 calc(var(--moon-size) / -2);
+  will-change: transform;
+}
+
+.moon canvas {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+
+/* Film grain: one noise tile, moved in steps by app.js */
+
+.print {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.grain {
+  position: absolute;
+  inset: -140px;
+  background-repeat: repeat;
+  will-change: transform;
+}
+
+
+/* Chapter 0 */
+
+.opening {
+  position: relative;
+  height: var(--frame);
+}
+
+.title {
+  position: absolute;
+  top: calc(var(--moon-y) + var(--moon-size) * 0.5 + clamp(38px, var(--frame) * 0.085, 84px));
+  left: calc(20px + env(safe-area-inset-left));
+  right: calc(20px + env(safe-area-inset-right));
+  margin: 0;
+  text-align: center;
+  font: 300 clamp(1.875rem, 1.45rem + 1.7vw, 2.875rem) / 1.15 var(--serif);
+  letter-spacing: 0.012em;
+  opacity: 0;
+}
+
+/* The whole frame listens; only the word is visible. */
+.enter {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  font: 300 0.875rem / 1 var(--sans);
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-appearance: none;
+  appearance: none;
+  outline: none;
+}
+
+.enter-word {
+  position: absolute;
+  left: 50%;
+  bottom: calc(clamp(28px, var(--frame) * 0.085, 80px) + env(safe-area-inset-bottom));
+  padding: 6px 2px;
+  transform: translateX(-50%);
+  opacity: 0;
+}
+
+.enter .lit { display: inline-block; transition: color 400ms ease; }
+.enter:focus-visible .lit {
+  color: var(--silver);
+  text-decoration: underline 1px;
+  text-underline-offset: 8px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .enter:hover .lit { color: var(--silver); }
+}
+
+
+/* After the tap */
+
+.night { height: calc(var(--frame) * 1.5); }
+
+.chapter {
+  position: relative;
+  min-height: var(--frame);
+}
+
+
+/* Lenis */
+
+html.lenis, html.lenis body { height: auto; }
+.lenis.lenis-smooth { scroll-behavior: auto !important; }
+.lenis.lenis-stopped { overflow: clip; }
