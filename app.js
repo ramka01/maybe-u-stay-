@@ -556,7 +556,8 @@ const CONFIG = {
       edges = 1 + pulse * 0.2 + breath * 0.04 + scene.breath * 0.22 * seen;
       // The last frame is only looked at: the words are gone before it comes up.
       const read = light.dust * (1 - smooth(0, 0.4, light.end));
-      lyrics.frame(el.song.currentTime, dt, read * mix(1, scene.lyrics, seen));
+      const { currentTime, duration } = el.song;
+      lyrics.frame(currentTime, dt, read * mix(1, scene.lyrics, seen), duration - currentTime);
     }
 
     dust.draw(time, dt, {

@@ -78,7 +78,9 @@ function createLyrics(el, veil, { file, layout, offset, onReady }) {
   };
 
   // Called every frame; the page is touched only when another line begins or the light changes.
-  const frame = (seconds, dt, light) => {
+  // `left` is how much of the song remains: the words go out with its last second, so that the
+  // song starting over is not a blink.
+  const frame = (seconds, dt, light, left) => {
     if (!rows.length || el.hidden) return;
     const now = seconds + offset;
     let next = active >= 0 && lines[active].at <= now ? active : 0;
@@ -88,7 +90,7 @@ function createLyrics(el, veil, { file, layout, offset, onReady }) {
       if (jump) settled = 0;
       place(next, jump);
     }
-    settled = Math.min(1, settled + dt / 0.9);
+    settled = clamp(settled + (left < 1 ? -dt / 0.8 : dt / 0.9));
     calls = clamp(calls + (isOn ? dt : -dt) / 0.45);
     sung += ((lines[active].words ? 1 : 0) - sung) * ease(dt, 0.7);
     const level = light * smooth(0, 1, settled) * smooth(0, 1, calls);
