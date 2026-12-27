@@ -311,17 +311,19 @@ function createDust(canvas, { isCalm, tearCount, floatCount }) {
 
   let settled = 0; // seconds since the tear
 
-  // light 0..1, pulse is the bass, travel is how far the story has been scrolled.
-  const drawFloats = (time, dt, { light, pulse, travel }) => {
+  // light 0..1, pulse is the bass, travel is how far the story has been scrolled,
+  // drift is how fast the air moves: 1 as usual, 0 it holds its breath.
+  const drawFloats = (time, dt, { light, pulse, travel, drift }) => {
     const calm = isCalm();
     settled += dt;
     const tall = height + 60, wide = width + 60;
     for (const f of floats) {
       if (!calm) {
-        const push = 1 + pulse * 1.6;
+        const push = (1 + pulse * 1.6) * drift;
         f.x += f.vx * dt * push;
         f.y += f.vy * dt * push;
       }
+      f.phase -= (1 - drift) * f.pace * dt; // the swaying slows down together with it
       const sway = calm ? 0 : Math.sin(time * f.pace + f.phase) * f.sway;
       const x = ((((f.x + sway + 30) % wide) + wide) % wide) - 30;
       const y = ((((f.y - (calm ? 0 : travel * f.depth) + 30) % tall) + tall) % tall) - 30;
@@ -335,14 +337,14 @@ function createDust(canvas, { isCalm, tearCount, floatCount }) {
 
   /* ------------------------------------------------------------------ frame */
 
-  const draw = (time, dt, { glow = 0, line = 0, reach = 1, bloom = 0, light = 0, pulse = 0, travel = 0 }) => {
+  const draw = (time, dt, { glow = 0, line = 0, reach = 1, bloom = 0, light = 0, pulse = 0, travel = 0, drift = 1 }) => {
     const busy = glow > 0.002 || line > 0.002 || light > 0.002 || grains.length || shreds.length || tornFor < 3;
     if (!busy && clean) return;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
     clean = !busy;
     if (tornFor < 3) drawMist(dt);
-    if (light > 0.002) drawFloats(time, dt, { light, pulse, travel });
+    if (light > 0.002) drawFloats(time, dt, { light, pulse, travel, drift });
     drawLine({ glow, line, reach, bloom });
     if (shreds.length) drawShreds(dt);
     if (grains.length) drawGrains(time, dt);

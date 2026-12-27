@@ -17,18 +17,21 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <!-- Never holds the page back: if the fonts are out of reach, the story opens in Georgia. -->
   <link class="fonts" rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300&family=Inter:wght@300&display=swap">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=3">
 
   <script defer src="./vendor/gsap.min.js"></script>
   <script defer src="./vendor/ScrollTrigger.min.js"></script>
   <script defer src="./vendor/lenis.min.js"></script>
-  <script defer src="./js/tools.js"></script>
-  <script defer src="./js/moon.js"></script>
-  <script defer src="./js/dust.js"></script>
-  <script defer src="./js/sound.js"></script>
-  <script defer src="./js/film.js"></script>
-  <script defer src="./js/player.js"></script>
-  <script defer src="./app.js"></script>
+  <script defer src="./js/tools.js?v=3"></script>
+  <script defer src="./js/moon.js?v=3"></script>
+  <script defer src="./js/dust.js?v=3"></script>
+  <script defer src="./js/sound.js?v=3"></script>
+  <script defer src="./js/film.js?v=3"></script>
+  <script defer src="./js/kiss.js?v=3"></script>
+  <script defer src="./js/reels.js?v=3"></script>
+  <script defer src="./js/lyrics.js?v=3"></script>
+  <script defer src="./js/player.js?v=3"></script>
+  <script defer src="./app.js?v=3"></script>
 </head>
 <body>
 
@@ -63,12 +66,14 @@
           <video class="take" src="./assets/video/stay.mp4" preload="metadata" muted playsinline disablepictureinpicture disableremoteplayback tabindex="-1"></video>
           <video class="take" src="./assets/video/stay.mp4" preload="none" muted playsinline disablepictureinpicture disableremoteplayback tabindex="-1"></video>
         </div>
+        <canvas class="halation"></canvas>
+        <div class="flash"></div>
       </div>
     </section>
 
-    <!-- Chapters 2 and 3 have no content yet: dark air, dust, the song. -->
-    <section class="chapter" data-chapter="remains" hidden></section>
-    <section class="chapter" data-chapter="void" hidden></section>
+    <!-- Chapters 2 and 3. Dark air and the song, until a clip lies where CONFIG.chapterVideos points. -->
+    <section class="chapter" data-chapter="remains" data-video="ch2" hidden></section>
+    <section class="chapter" data-chapter="void" data-video="ch3" hidden></section>
 
     <!-- Chapter 4. Again? -->
     <section class="chapter finale" data-chapter="again" hidden>
@@ -84,6 +89,12 @@
 
   </main>
 
+  <!-- The words of the song over every chapter, read from assets/audio/stay.lrc. -->
+  <canvas class="veil" aria-hidden="true" hidden></canvas>
+  <div class="lyrics" role="region" aria-label="Lyrics" hidden>
+    <div class="lyrics-window"><div class="lyrics-list"></div></div>
+  </div>
+
   <!-- Two black lids: the film opens through the torn line and closes at the end. -->
   <div class="lid lid-top" aria-hidden="true" hidden></div>
   <div class="lid lid-bottom" aria-hidden="true" hidden></div>
@@ -98,14 +109,12 @@
     <button class="key key-play" type="button" aria-label="Pause">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path class="when-playing" d="M7.5 5.2v9.6M12.5 5.2v9.6"/><path class="when-paused" d="M7.4 5l7.2 5-7.2 5z"/></svg>
     </button>
-    <input class="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Song position">
+    <span class="thread" role="progressbar" aria-label="Song position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></span>
     <span class="clock" aria-hidden="true">0:00</span>
     <button class="key key-mute" type="button" aria-label="Mute">
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8.2v3.6h2.4L10 14.8V5.2L6.4 8.2z"/><path class="when-loud" d="M12.8 7.8c1.2 1.2 1.2 3.2 0 4.4M14.9 5.9c2.3 2.3 2.3 5.9 0 8.2"/><path class="when-muted" d="M13 8.2l3.6 3.6M16.6 8.2L13 11.8"/></svg>
     </button>
-    <button class="key key-replay" type="button" aria-label="From the beginning">
-      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.6 7.2A5.4 5.4 0 1 1 4.6 10"/><path d="M5.2 4.2v3.2h3.2"/></svg>
-    </button>
+    <button class="key-lyrics" type="button" aria-pressed="true" hidden>lyrics</button>
   </div>
 
   <audio class="song" src="./assets/audio/stay.mp3" preload="metadata" loop></audio>

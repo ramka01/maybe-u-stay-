@@ -101,6 +101,80 @@ const paintHaze = (canvas) =>
     out[3] = 255 * fall * mist * 0.36 + (Math.random() - 0.5) * 3;
   });
 
+// Smoke behind the words of the song: slate, uneven, with no edge anywhere. It is laid with
+// `darken`, so it swallows what is bright and leaves the night as it is.
+const paintVeil = (canvas) =>
+  paint(canvas, 240, 150, (px, py, out) => {
+    const x = (px / 239) * 2 - 1, y = (py / 149) * 2 - 1;
+    const body = Math.exp(-(x * x * 1.5 + y * y * 2.1)) * (1 - smooth(0.82, 1.3, Math.hypot(x, y)));
+    const smoke = mix(0.86, 1, smooth(0.2, 0.8, cloudNoise(x * 1.5 + 4.1, y * 1.3 + 8.3, 3.7)));
+    out[0] = 34;
+    out[1] = 42;
+    out[2] = 58;
+    out[3] = 255 * body * smoke + (Math.random() - 0.5) * 4 * body;
+  });
+
+// The light of a moving picture without the picture: shrunk step by step and spread back out,
+// which blurs it for almost nothing and in every browser. With `onlyBright` just the highlights
+// are left, in silver: that is what bleeds on film. One size for all layers keeps it on the GPU.
+const createLight = (canvas, { onlyBright = false } = {}) => {
+  const W = 384, H = 216;
+  const LEVELS = [[192, 108, 0], [96, 54, 192], [48, 27, 288], [24, 14, 336]]; // width, height, left edge
+  let ctx = null, steps = null, pen = null, next = 0;
+
+  const pour = (video, time, every) => {
+    if (video.readyState < 2 || (time < next && next - time < 1)) return;
+    next = time + every;
+    if (!ctx) {
+      canvas.width = W;
+      canvas.height = H;
+      ctx = canvas.getContext("2d");
+      steps = document.createElement("canvas");
+      steps.width = W;
+      steps.height = H;
+      pen = steps.getContext("2d");
+      pen.globalCompositeOperation = "copy";
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "copy";
+    if (onlyBright) {
+      ctx.drawImage(video, 0, 0, W, H);
+      ctx.globalCompositeOperation = "saturation";
+      ctx.globalAlpha = 0.7;
+      ctx.fillStyle = "#808080";
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "multiply"; // v, v2, v4: only what is bright survives
+      ctx.drawImage(canvas, 0, 0);
+      ctx.drawImage(canvas, 0, 0);
+    } else {
+      // Fill the frame with the middle of the picture, whatever its shape is.
+      const { videoWidth: w, videoHeight: h } = video;
+      const share = Math.min(w / W, h / H), sw = W * share, sh = H * share;
+      ctx.drawImage(video, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, W, H);
+    }
+
+    // Down the stairs and back up, adding a wider and softer light on every step.
+    pen.globalCompositeOperation = "source-over";
+    pen.clearRect(0, 0, W, H);
+    let from = [canvas, 0, W, H];
+    for (const [w, h, x] of LEVELS) {
+      pen.drawImage(from[0], from[1], 0, from[2], from[3], x, 0, w, h);
+      from = [steps, x, w, h];
+    }
+    for (let i = LEVELS.length - 1; i > 0; i--) {
+      const [w, h, x] = LEVELS[i], [W2, H2, x2] = LEVELS[i - 1];
+      pen.globalAlpha = onlyBright ? 0.55 : 0.75;
+      pen.drawImage(steps, x, 0, w, h, x2, 0, W2, H2);
+      pen.globalAlpha = 1;
+    }
+    ctx.globalCompositeOperation = "copy";
+    ctx.drawImage(steps, 0, 0, LEVELS[0][0], LEVELS[0][1], 0, 0, W, H);
+  };
+
+  return { pour };
+};
+
 // One tile of film grain, printed at device resolution so the crystals stay sharp.
 // Its strength on the page is --grain-opacity, its size is --grain-size.
 const paintGrain = (element) => {

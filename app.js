@@ -1,27 +1,55 @@
 /* ─────────────────────────────────────────────────────────────────────────
-   НАСТРОЙКИ НА СЛУХ И НА ГЛАЗ. Время, звук, видео, частицы.
-   Цвет, зерно, виньетка и финальный кадр: блок :root в начале styles.css.
+   НАСТРОЙКИ НА СЛУХ И НА ГЛАЗ. Время, звук, текст песни, видео, частицы.
+   Цвет, зерно, вуаль под текстом, сила поцелуя: блок :root в начале styles.css.
    ───────────────────────────────────────────────────────────────────────── */
 const CONFIG = {
   // Переход из главы 0 в главу 1, миллисекунды
   chargeClickDuration: 2400,  // клик сам проигрывает всё сжатие за это время
   chargeHoldDuration: 2600,   // полное удержание от начала до линии
   chargeReleasePoint: 0.92,   // отпустили раньше этой точки: плавный откат назад
-  silenceGapMs: 200,          // мёртвая тишина между линией и ударом
+  silenceGapMs: 400,          // мёртвый вакуум между линией и ударом
   shatterDuration: 1800,      // разрыв линии и проявление главы 1
 
   // Звук, 0..1
   ambientVolume: 0.5,         // ночная улица
-  riserVolume: 0.6,           // нарастающий подъём, шум и треск плёнки
-  impactVolume: 0.9,          // низкий удар
+  droneVolume: 0.8,           // угасание вселенной: гул, обратный вдох, предвсплеск
+  impactVolume: 1,            // сейсмический удар
+  scrapeVolume: 0.7,          // разрыв и скрежет металла
   musicVolume: 0.7,           // песня
+  reverbMix: 0.45,            // тёмный зал вокруг перехода: 0 сухо, 1 собор
+  vacuumFilterCutoff: 100,    // Гц: до какой глубины всё тонет перед вакуумом
   masterLimiterThreshold: -3, // дБ: выше этого уровня лимитер прижимает громкость
   musicDelay: 0.3,            // через сколько секунд после удара входит песня
   musicFadeIn: 0.5,           // за сколько секунд она проявляется
 
+  // Текст песни из assets/audio/stay.lrc
+  lyricsLayout: "ambient-fullscreen", // или "corner-editorial": тихо в нижнем углу
+  lyricsOffsetSec: 0,         // сдвиг текста: 0.3 покажет строки раньше, -0.3 позже
+
   // Видео главы 1
   videoLoopMode: "crossfade-loop", // или "hold-last-frame": замереть на последнем кадре
-  videoSeam: 1.2,                  // секунды растворения на стыке повтора
+  videoSeam: 1.2,             // секунды растворения на стыке повтора
+
+  // Поцелуй. Время: секунды внутри stay.mp4
+  kissScene: {
+    enabled: true,
+    onlyFirstLoop: false,     // true: только при первом показе ролика
+    audioPulse: false,        // true: песня на 0,8 с глохнет, будто мир затих
+    handStart: 24.5,          // рука у щеки: текст гаснет, пыль замирает
+    approachStart: 25.0,      // она тянется к нему: видео замедляется, камера наезжает
+    kissStart: 25.5,          // поцелуй: в кадр полностью вернулся его цвет
+    moonCut: 26.33,           // склейка на Луну (в файле она на 26,333): засветка
+    releaseAt: 28.8,          // всё остыло, текст и пыль возвращаются
+    slowTo: 0.65,             // до какой скорости замедляется видео, песню это не трогает
+    zoomTo: 1.055,            // наезд камеры
+    lyricsTo: 0.07,           // сколько остаётся от текста песни
+  },
+
+  // Видео глав 2 и 3. Файл, положенный по этому пути, подхватится сам
+  chapterVideos: {
+    ch2: "./assets/video/ch2.mp4",
+    ch3: "./assets/video/ch3.mp4",
+  },
 
   // Частицы
   particleCount: 620,         // разрыв линии
@@ -57,11 +85,11 @@ const CONFIG = {
     title: $(".title"), enter: $(".enter"), word: $(".enter-word"), pull: $(".pull"), pullFill: $(".pull-fill"),
     lit: document.querySelectorAll(".lit"),
     chapters: document.querySelectorAll(".chapter"),
-    room: $(".room"), roomStage: $(".room .stage"),
+    room: $(".room"), roomStage: $(".room .stage"), halation: $(".halation"),
     finale: $(".finale"), finaleStage: $(".finale .stage"), earth: $(".earth"), again: $(".again"),
     haze: $(".haze"), vignette: $(".vignette"), grain: $(".grain"), more: $(".more"),
     lids: document.querySelectorAll(".lid"), lidTop: $(".lid-top"), lidBottom: $(".lid-bottom"),
-    player: $(".player"), song: $(".song"),
+    lyrics: $(".lyrics"), veil: $(".veil"), player: $(".player"), song: $(".song"),
   };
 
   // Everything the timelines move and the render loop reads.
@@ -72,13 +100,27 @@ const CONFIG = {
     develop: 0,  // the first picture coming up out of the black
     room: 1,     // chapter 1, going dark as it is scrolled away
     end: 0,      // the finale, coming up as it is reached
-    dust: 0,     // floating dust
+    dust: 0,     // what hangs in the air after the tear: dust, and the words of the song
   };
 
   const moon = createMoon(el, { isCalm });
   const dust = createDust($(".fx"), { isCalm, tearCount: CONFIG.particleCount, floatCount: CONFIG.dustCount });
   const film = createFilm([...document.querySelectorAll(".take")], { loopMode: CONFIG.videoLoopMode, seam: CONFIG.videoSeam });
   const sound = createSound(el.song, CONFIG);
+  const kiss = createKiss(CONFIG.kissScene, { isCalm, onKiss: () => sound.pulse() });
+  const halation = createLight(el.halation, { onlyBright: true });
+  const reels = createReels(document.querySelectorAll("[data-video]"), CONFIG.chapterVideos, {
+    isPlaying: () => playing,
+    onLayout: () => { if (triggers.length) ScrollTrigger.refresh(); },
+  });
+  const lyrics = createLyrics(el.lyrics, el.veil, {
+    file: "./assets/audio/stay.lrc", layout: CONFIG.lyricsLayout, offset: CONFIG.lyricsOffsetSec,
+    onReady: () => {
+      if (!triggers.length) return; // arrived late, the story is already open
+      lyrics.open();
+      player.update();
+    },
+  });
 
 
   /* --------------------------------------------------------- state machine */
@@ -291,7 +333,11 @@ const CONFIG = {
     playing = false;
     leaving = false;
     player.close();
+    lyrics.close();
     film.reset();
+    reels.reset();
+    kiss.reset();
+    stageKiss(kiss.rest);
     dust.reset();
     el.more.classList.remove("is-here");
     el.finale.classList.remove("is-here");
@@ -323,6 +369,7 @@ const CONFIG = {
       }),
     ];
     ScrollTrigger.refresh();
+    lyrics.open();
   };
 
   const openLids = () => {
@@ -379,6 +426,7 @@ const CONFIG = {
   const setPlaying = (value) => {
     playing = value;
     if (playing) sound.playSong(); else sound.pauseSong();
+    reels.update();
     player.update();
   };
 
@@ -392,20 +440,35 @@ const CONFIG = {
     film.frame(dt);
   };
 
+  // What the kiss does to the picture. The rest of it reaches the words, the dust and the
+  // vignette in the render loop below.
+  let staged = null;
+  const stageKiss = (scene, time) => {
+    if (scene === staged) return; // at rest it is always the same object
+    staged = scene;
+    film.pace(scene.rate);
+    const { style } = el.roomStage;
+    style.setProperty("--kiss", scene.colour.toFixed(3));
+    style.setProperty("--zoom", scene.zoom.toFixed(5));
+    style.setProperty("--glow", scene.glow.toFixed(3));
+    style.setProperty("--flare", scene.flash.toFixed(3));
+    el.roomStage.classList.toggle("is-kissing", scene.glow + scene.flash > 0);
+    if (scene.glow > 0 && rolling) halation.pour(film.take, time, 1 / 40);
+  };
+
   const player = createPlayer(el.player, el.song, {
     hideAfter: CONFIG.controlsHideMs,
     isPlaying: () => playing,
     isMuted: () => sound.muted,
+    hasLyrics: () => lyrics.exists,
     toggle: () => setPlaying(!playing),
     mute: () => {
       sound.mute(!sound.muted);
       player.update();
     },
-    jump: sound.seekSong,
-    replay: () => {
-      sound.seekSong(0);
-      film.restart();
-      if (!playing) setPlaying(true);
+    lyrics: () => {
+      lyrics.toggle();
+      return lyrics.isOn;
     },
   });
 
@@ -414,6 +477,7 @@ const CONFIG = {
     if (playing && !document.hidden) {
       sound.pauseSong();
       playing = false;
+      reels.update();
       player.update();
     }
   });
@@ -460,6 +524,8 @@ const CONFIG = {
     const p = light.charge;
     const pulse = calm ? 0 : sound.bass(dt, time) * CONFIG.bassBreath;
     const breath = calm ? 0 : Math.sin(time * 0.52) * 0.6 + Math.sin(time * 0.31 + 1.1) * 0.4;
+    let edges = 0.3 + smooth(0, 0.55, p); // the vignette
+    let drift = 1;
 
     if (!el.tube.hidden) {
       // Chapter 0
@@ -475,11 +541,22 @@ const CONFIG = {
       el.roomStage.style.opacity = (light.room * light.develop).toFixed(3);
       el.finaleStage.style.opacity = light.end.toFixed(3);
       const dark = (1 - light.room) * (1 - light.end);
-      const drift = calm ? 0 : Math.sin(time * 0.055) * 5;
-      el.haze.style.transform = `translate3d(${drift.toFixed(3)}%, 0, 0)`;
+      const sway = calm ? 0 : Math.sin(time * 0.055) * 5;
+      el.haze.style.transform = `translate3d(${sway.toFixed(3)}%, 0, 0)`;
       el.haze.style.opacity = (dark * (0.82 + breath * 0.18) * (1 + pulse * 0.1)).toFixed(3);
       if (scrollY > 40) el.more.classList.remove("is-here");
       followFilm(dt);
+      reels.frame(time);
+
+      // The kiss touches everything, but only as far as the room can still be seen.
+      const scene = kiss.at(film.time, film.loop);
+      stageKiss(scene, time);
+      const seen = light.room * light.develop;
+      drift = mix(1, scene.drift, seen);
+      edges = 1 + pulse * 0.2 + breath * 0.04 + scene.breath * 0.22 * seen;
+      // The last frame is only looked at: the words are gone before it comes up.
+      const read = light.dust * (1 - smooth(0, 0.4, light.end));
+      lyrics.frame(el.song.currentTime, dt, read * mix(1, scene.lyrics, seen));
     }
 
     dust.draw(time, dt, {
@@ -489,10 +566,10 @@ const CONFIG = {
       bloom: p || calm ? 0 : 1 - light.flare,
       light: light.dust * mix(1, 0.7, light.room),
       pulse,
+      drift,
       travel: scrollY,
     });
 
-    const edges = el.tube.hidden ? 1 + pulse * 0.2 + breath * 0.04 : 0.3 + smooth(0, 0.55, p);
     el.vignette.style.setProperty("--amount", edges.toFixed(3));
     el.grain.style.setProperty("--amount", ((1 - smooth(0.6, 0.95, p)) * (1 + pulse * 0.3)).toFixed(3));
     if (!calm && time - grainAt > 1 / 12) {
@@ -519,11 +596,15 @@ const CONFIG = {
         sound.pauseSong(0.06);
         film.pause();
         rolling = false; // picks up again with the first visible frame
+        reels.update();
       }
       sound.hush();
     } else {
       sound.wake();
-      if (playing) sound.playSong(0.9, 0.1);
+      if (playing) {
+        sound.playSong(0.9, 0.1);
+        reels.update();
+      }
     }
   });
 
@@ -548,6 +629,7 @@ const CONFIG = {
   addEventListener("resize", () => {
     if (!el.tube.hidden) moon.measure();
     dust.measure();
+    lyrics.measure();
   });
 
   el.again.addEventListener("click", resetToStart);
